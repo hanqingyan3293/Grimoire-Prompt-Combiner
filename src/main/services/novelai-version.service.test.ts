@@ -315,6 +315,20 @@ describe('purge guards (N2)', () => {
   })
 })
 
+describe('restore revision CAS (N2)', () => {
+  it('restore refuses a stale revision and leaves the recycle bin untouched', () => {
+    const created = createNovelaiWork({ name: '还原 CAS', snapshot: 'a' })
+    const work = created.work
+    const child = createNovelaiVersion({ workId: work.id, parentVersionId: created.root.id, snapshot: 'b', source: 'user', operation: 'edit', expectedRevision: getNovelaiWork(work.id)!.revision })
+    softDeleteNovelaiVersions({ workId: work.id, versionIds: [child.version.id], expectedRevision: getNovelaiWork(work.id)!.revision })
+    const current = getNovelaiWork(work.id)!.revision
+    expect(() => restoreNovelaiVersion(child.version.id, undefined, current - 1)).toThrow(/REVISION_CONFLICT/)
+    expect(getNovelaiVersion(child.version.id)?.deletedAt).not.toBeNull()
+    const restored = restoreNovelaiVersion(child.version.id, undefined, current)
+    expect(restored.deletedAt).toBeNull()
+  })
+})
+
 describe('N2: version documents', () => {
   const documentFor = (primary: string) => ({
     version: 1 as const,

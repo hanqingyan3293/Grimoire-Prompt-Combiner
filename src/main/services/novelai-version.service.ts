@@ -429,7 +429,7 @@ export function softDeleteNovelaiVersions(input: { workId: string; versionIds: s
   }
 }
 
-export function restoreNovelaiVersions(versionIds: string[], owner?: NovelaiEditOwner): NovelaiVersion[] {
+export function restoreNovelaiVersions(versionIds: string[], owner?: NovelaiEditOwner, expectedRevision?: number): NovelaiVersion[] {
   const ids = [...new Set(versionIds.filter(id => typeof id === 'string' && id))]
   if (!ids.length) throw new NovelaiVersionError('INVALID_INPUT', 'no versions selected')
 
@@ -443,6 +443,11 @@ export function restoreNovelaiVersions(versionIds: string[], owner?: NovelaiEdit
   if (workIds.size !== 1) throw new NovelaiVersionError('INVALID_INPUT', 'batch restore must stay within one work')
   const workId = versions[0].workId
   novelaiEditSessions.assertWrite({ kind: 'work', id: workId }, owner)
+  const work = getNovelaiWork(workId)
+  if (!work) throw new NovelaiVersionError('WORK_NOT_FOUND', 'work not found')
+  if (expectedRevision !== undefined && (!Number.isInteger(expectedRevision) || expectedRevision !== work.revision)) {
+    throw new NovelaiVersionError('REVISION_CONFLICT', 'work changed since revision ' + expectedRevision)
+  }
 
   // 还原一条被删版本时，它被一并软删的祖先也要回来（否则链断在半空）。
   const toRestore = new Set<string>()
@@ -512,10 +517,16 @@ export function purgeNovelaiVersions(versionIds: string[], owner?: NovelaiEditOw
   return { purged: ids }
 }
 
-export function restoreNovelaiVersion(versionId: string, owner?: NovelaiEditOwner): NovelaiVersion {
+export function restoreNovelaiVersion(versionId: string, owner?: NovelaiEditOwner, expectedRevision?: number): NovelaiVersion {
   const version = getNovelaiVersion(versionId)
   if (!version) throw new NovelaiVersionError('VERSION_NOT_FOUND', 'version not found')
   novelaiEditSessions.assertWrite({ kind: 'work', id: version.workId }, owner)
+  const work = getNovelaiWork(version.workId)
+  if (!work) throw new NovelaiVersionError('WORK_NOT_FOUND', 'work not found')
+  // 与其它写入口一致：revision 不是最新就拒绝，避免用旧快照覆盖别人的新编辑。
+  if (expectedRevision !== undefined && (!Number.isInteger(expectedRevision) || expectedRevision !== work.revision)) {
+    throw new NovelaiVersionError('REVISION_CONFLICT', 'work changed since revision ' + expectedRevision)
+  }
   const db = getDatabase()
   const restored: string[] = []
   let cursor: NovelaiVersion | null = version

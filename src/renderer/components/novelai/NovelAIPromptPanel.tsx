@@ -296,7 +296,7 @@ export function NovelAIPromptPanel() {
   const restore = async (versionId: string) => {
     if (readOnly || !api || !bundle) return
     setBusy(true); setError(null)
-    try { const edit = await lease.proof(); await api.restoreVersion(versionId, ...(edit ? [edit] : [])); await loadBundle(bundle.work.id) } catch (cause) { setError(String(cause)) } finally { setBusy(false) }
+    try { const edit = await lease.proof(); await api.restoreVersion(versionId, bundle.work.revision, ...(edit ? [edit] : [])); await loadBundle(bundle.work.id) } catch (cause) { setError(String(cause)) } finally { setBusy(false) }
   }
 
   // Known fields override preserved unknown keys when their names collide; unknown keys the UI

@@ -936,3 +936,14 @@
 回滚统一走 `rollbackOrLog()`：`ROLLBACK` 本身失败时记 `NOVELAI_ROLLBACK_FAILED`。空 catch 会被 G12 拦下——这次也确实被拦了（2 个新增静默失败路径），改完后 G12 从 156 降回基线以下。
 
 新增 3 条测试：已回收但仍有活动子节点的父版本不可 purge、混合批次（含活动版本）整批拒绝且 revision 不变、批量还原带回祖先并只 bump 一次。
+
+### D-N2-05 restore 也走 revision CAS（2026-11-28，N2 第 5 项收尾）
+
+create / rename / delete / purge / batch 都已有 `expectedRevision`，只有 **restore 没有**：
+它只校验租约，于是"别人已经写了两个版本"之后仍然可以把一个旧快照还原成最新状态，
+把别人的编辑顶掉且没有任何冲突提示。
+
+- `restoreNovelaiVersion(versionId, owner, expectedRevision?)`、`restoreNovelaiVersions(ids, owner, expectedRevision?)` 增加可选 revision；给了就严格比对，不符 `REVISION_CONFLICT`。
+- 保持可选是刻意的：内部调用（例如批量还原里对祖先链的还原）不需要重复校验；对外的 IPC 一律传值。
+- preload 签名从 `(versionId, edit?)` 改成 `(versionId, expectedRevision?, edit?)`，**总是发对象**——原来没有 revision 时发裸字符串，加了参数后如果不改就会把 revision 绑到 edit 上。
+- 新增 1 条测试：过期 revision 还原被拒且回收站状态不变；正确 revision 还原成功。

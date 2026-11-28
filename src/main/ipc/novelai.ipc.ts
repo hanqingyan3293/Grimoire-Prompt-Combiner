@@ -104,7 +104,10 @@ export function registerNovelaiIPC(): void {
       owner: editOwner(event, value),
     })
   })
-  ipcMain.handle(IPC_CHANNELS.NOVELAI_VERSION_RESTORE, (event, input: unknown) => { const value = record(input); return restoreNovelaiVersion(typeof input === 'string' ? input : String(value.versionId ?? ''), editOwner(event, value)) })
+  ipcMain.handle(IPC_CHANNELS.NOVELAI_VERSION_RESTORE, (event, input: unknown) => {
+    const value = record(input)
+    return restoreNovelaiVersion(typeof input === 'string' ? input : String(value.versionId ?? ''), editOwner(event, value), typeof value.expectedRevision === 'number' ? value.expectedRevision : undefined)
+  })
   ipcMain.handle(IPC_CHANNELS.NOVELAI_VERSION_DELETE_MANY, (event, input: unknown) => {
     const value = record(input)
     return softDeleteNovelaiVersions({ workId: String(value.workId ?? ''), versionIds: Array.isArray(value.versionIds) ? value.versionIds.filter((item): item is string => typeof item === 'string') : [], expectedRevision: value.expectedRevision as number, owner: editOwner(event, value) })
