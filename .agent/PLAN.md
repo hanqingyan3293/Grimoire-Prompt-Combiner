@@ -184,7 +184,8 @@ type ComfyExecutionState = {
 - [x] NAI{}[]5%与旧1.1体系明确区分；旧store纯能力优先复用（prompt-blocks.test；5%入参独立于1.1加权）。
 - [x] 多角色/负面/quality幂等；随机池解析与抽样分开，每次一个、seed复现、空未知报错（document 多角色独立正负、seeded预览用例；organize 幂等用例）。
 - [x] transaction按user/agent分组，独立撤agent区域先匹配，冲突不覆盖后续用户编辑（draft.store：100组上限+实际delta、selective Agent undo 保留后续输入）。
-- 阶段出口pending：原生多角色/负面/unknown/历史经popout→返回→reload→新进程、A1–A10/B1/B3–B5逐ID证据、不可变stage收据、人工接受。11/26已完成：双端tsc复绿（exit0）、聚焦134tests（exit0）、完整G1–G14同构建全绿（complete=true/failed=[]/buildStable=true/551377ms，构建`2f397ee6…`，根测试239files/2473passed/2skipped）、vendor source 9639文件对P0基线逐字节一致；回执见records/2026-11-06-sol-execution/commands/N1-*-2026-11-26*与`N1-full-gates-2026-11-26T16-15-50-144Z.json`。
+- 阶段出口：原生多角色/负面/历史经popout→返回→reload→新进程**已取证**（11/28：`N1-native-document-flow.mjs` 6 场景全过，含杀进程重启后版本与角色内容仍在；不可变收据 `N1-stage-receipt-2026-11-28T19-39-39-452Z.json`，构建 `0621d6a1…`，同构建 G1–G14 complete=true/failed=[]/buildStable=true）。**仍 pending**：unknown 字段仅由单测覆盖（真机导入路径待 N3 的 metadata 流程）、A1–A10/B1/B3–B5 逐 ID 证据（仓库内无源项目 ID 表，需用户确认映射）、人工接受。
+- 11/28 由出口取证发现的真实缺陷已修：默认随机池名 `pool_1` 通不过 `parseRandomMarker`（`__pool_1__` 语法非法），点「添加随机池」会把文档判成 INVALID_DOCUMENT 并阻塞后续所有保存；改为 `pool1..poolN`（`nextPoolName()`，含冲突递增）并加 3 条回归测试。11/26已完成：双端tsc复绿（exit0）、聚焦134tests（exit0）、完整G1–G14同构建全绿（complete=true/failed=[]/buildStable=true/551377ms，构建`2f397ee6…`，根测试239files/2473passed/2skipped）、vendor source 9639文件对P0基线逐字节一致；回执见records/2026-11-06-sol-execution/commands/N1-*-2026-11-26*与`N1-full-gates-2026-11-26T16-15-50-144Z.json`。
 
 ## 11. N2：全版本快照/自动checkpoint/全写入口CAS
 

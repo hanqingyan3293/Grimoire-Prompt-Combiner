@@ -123,6 +123,21 @@ export function cloneNovelaiDocument(document: NovelaiDocument): NovelaiDocument
   return result.document
 }
 export type NovelaiDocumentInitial = Omit<Partial<NovelaiDocument>, 'generation'> & { generation?: Partial<NovelaiGeneration> }
+/**
+ * 生成一个能通过自身校验的随机池名。
+ *
+ * 标记语法是 `__名称__`，名字里带下划线会被当成结束符的一部分 —— `pool_1` 直接判非法，
+ * 而旧实现恰好用 `pool_` + N 命名，导致「添加随机池」把整个文档变成不可保存状态
+ * （2026-11-28 由 N1 原生流程证据发现）。这里只生成字母数字并递增。
+ */
+export function nextPoolName(existing: readonly string[]): string {
+  const taken = new Set(existing)
+  let index = taken.size + 1
+  let name = 'pool' + index
+  while (taken.has(name)) { index += 1; name = 'pool' + index }
+  return name
+}
+
 export function createNovelaiDocument(initial: NovelaiDocumentInitial = {}): NovelaiDocument {
   if (!object(initial) || initial.generation !== undefined && !object(initial.generation)) invalid('', '初始文档和参数必须是对象')
   const generation = Object.fromEntries(NOVELAI_GENERATION_FIELDS.map(key => [key, ''])) as NovelaiGeneration

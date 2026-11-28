@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import { WORKSPACE_EDITOR_MAX_BYTES } from './workspace-editor-state'
+import { parseRandomMarker } from './prompt-blocks'
 import {
   appendNovelaiQualityTokens, cloneNovelaiDocument, createNovelaiDocument, getNovelaiDocumentText,
-  migrateLegacyNovelaiDraft, sampleNovelaiRandomPools, setNovelaiDocumentText, validateNovelaiDocument,
-} from './novelai-document'
+  migrateLegacyNovelaiDraft, sampleNovelaiRandomPools, setNovelaiDocumentText, nextPoolName, validateNovelaiDocument } from './novelai-document'
 
 describe('NovelAI v1 authoritative document', () => {
   it('round-trips the complete document without normalizing any raw or empty generation field', () => {
@@ -132,5 +132,26 @@ describe('quality and independent seeded sampling', () => {
     const name = 'palette, artist:1.2::[soft]{warm}'
     const raw = '__' + name + '__, "__sky__", ' + String.raw`\__sky__`
     expect(sampleNovelaiRandomPools(raw, [{ id: 'palette', name, options: ['warm light'] }], 3)).toMatchObject({ ok: true, text: 'warm light, "__sky__", ' + String.raw`\__sky__` })
+  })
+})
+
+
+describe('nextPoolName', () => {
+  it('generates a name its own marker parser accepts', () => {
+    const name = nextPoolName([])
+    expect(parseRandomMarker('__' + name + '__').pool).toBe(name)
+  })
+
+  it('never repeats an existing name', () => {
+    const first = nextPoolName([])
+    const second = nextPoolName([first])
+    expect(second).not.toBe(first)
+    expect(parseRandomMarker('__' + second + '__').pool).toBe(second)
+  })
+
+  it('avoids the underscore suffix that used to break every pool', () => {
+    // 旧实现是 pool_1：__pool_1__ 无法解析，整个文档被判 INVALID_DOCUMENT
+    expect(() => parseRandomMarker('__pool_1__')).toThrow()
+    expect(nextPoolName([])).not.toContain('_')
   })
 })
