@@ -210,8 +210,12 @@ export function NovelAIPromptPanel() {
       draft: snapshot.draft,
       document: snapshot.document,
       headSnapshot: snapshot.head.snapshot,
+      headIsTip: bundleNow.work.lastVersionId === snapshot.head.id,
       headDocument: snapshot.head.document ?? null,
     })
+    // 仅在显式打开调试开关时记录（取证用），生产默认关闭。
+    const debugLog = (window as unknown as { __N2_DEBUG?: boolean; __n2checkpointLog?: unknown[] })
+    if (debugLog.__N2_DEBUG) { (debugLog.__n2checkpointLog ??= []).push({ decision: decision.create ? decision.reason : decision.reason, headId: snapshot.head?.id ?? null, headSnapshot: snapshot.head?.snapshot ?? null, draft: snapshot.draft, headDocument: snapshot.head?.document ? 'present' : 'null', document: snapshot.document ? 'present' : 'null', leaseReady: snapshot.leaseReady, readOnly: snapshot.readOnly, busy: snapshot.busy, revision: bundleNow.work.revision }) }
     if (!decision.create) return
     try {
       const edit = await leaseRef.current?.proof?.()
@@ -225,7 +229,8 @@ export function NovelAIPromptPanel() {
         ...(edit ? { edit } : {}),
       } as never)
       setNotice('已自动检查点')
-      await loadBundleRef.current?.(bundleNow.work.id)
+      // 跟随新头：否则下一次自动写会从旧版本再开一条分支，历史会被分支爆炸淹没。
+      await loadBundleRef.current?.(bundleNow.work.id, undefined, true)
     } catch (cause) {
       // 别人先写了：不重试、不覆盖，只把界面同步到最新。
       const message = String(cause)

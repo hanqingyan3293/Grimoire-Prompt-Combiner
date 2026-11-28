@@ -19,6 +19,8 @@ export interface AutoCheckpointInput {
   readonly draft: string
   readonly document: NovelaiDocument | null
   readonly headSnapshot: string | null
+  /** 当前选中的版本是否就是分支头；浏览历史时不该自动产版。 */
+  readonly headIsTip?: boolean
   readonly headDocument: NovelaiDocument | null
 }
 
@@ -45,6 +47,7 @@ export function shouldAutoCheckpoint(input: AutoCheckpointInput): AutoCheckpoint
   if (!input.leaseReady) return { create: false, reason: 'no-lease' }
   if (!input.draft.trim()) return { create: false, reason: 'empty-draft' }
   if (input.headSnapshot === null) return { create: false, reason: 'no-head' }
+  if (input.headIsTip === false) return { create: false, reason: 'not-tip' }
 
   const snapshotChanged = input.draft !== input.headSnapshot
   const documentChanged = documentSignature(input.document) !== documentSignature(input.headDocument)

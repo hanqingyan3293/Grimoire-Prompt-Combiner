@@ -42,6 +42,10 @@ describe('auto checkpoint decision', () => {
     expect(shouldAutoCheckpoint({ ...baseInput, busy: true, draft: 'changed' })).toEqual({ create: false, reason: 'busy' })
   })
 
+  it('skips when the selected version is not the branch tip', () => {
+    expect(shouldAutoCheckpoint({ ...baseInput, draft: 'changed', headIsTip: false })).toEqual({ create: false, reason: 'not-tip' })
+  })
+
   it('refuses empty drafts and missing heads', () => {
     expect(shouldAutoCheckpoint({ ...baseInput, draft: '   ' })).toEqual({ create: false, reason: 'empty-draft' })
     expect(shouldAutoCheckpoint({ ...baseInput, headSnapshot: null })).toEqual({ create: false, reason: 'no-head' })

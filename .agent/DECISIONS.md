@@ -869,3 +869,33 @@
 - **卸载取消计时器**：组件卸载后仍在跑的 800ms 会对着已销毁的面板打 `createVersion`，在单测里表现为「上一个用例的写操作漏到下一个用例」（`refuses to save a dirty but empty draft` 因此变红）。加 unmount 清理后恢复。
 - **真机证据（部分）**：`N2-auto-checkpoint-flow.mjs` 已确认「新作品 1 版 → 首次编辑静默后 +1 版，`operation=自动检查点` 且 snapshot 正确」。**未验证**：自动检查点后编辑器回灌、再次编辑是否还能触发（脚本第二次编辑没有产出第三版，怀疑是取样脚本在 reload 后操作了旧节点，也可能是产品的再武装缺陷）。已把该场景标为待查，不写成通过。
 - **取证脚本踩坑**：`Input.insertText` 在本页面会抛 `Illegal invocation`；面板下拉未挂载时 `Object.getOwnPropertyDescriptor(...).set.call(undefined, ...)` 也抛同一个错。前者改用「设值 + input/change」路径，后者先 `until` 等到下拉出现。
+
+#### D-N2-01 补充：自动检查点「第二次不触发」的真因与修复（2026-11-28）
+
+之前把「自动检查点后再编辑不再产版」标为待查。定位结论：**不是没触发，而是触发了却写到另一条分支上**。
+
+证据（面板内的决策日志，`window.__N2_DEBUG` 开启时才记录）：
+
+```
+#1 decision=content-changed headId=nai_v_72ae…(root) draft='…, smile'      revision=1
+#2 decision=content-changed headId=nai_v_72ae…(root) draft='…, blue eyes'  revision=2
+```
+
+第二次的 `headId` 仍是**根版本**——因为第一次检查点成功后，面板重新加载时没有跟随新头（`loadBundle(workId)` 少了 `useTip=true`），`selectedVersionId` 还停在根版本。
+于是第二次检查点以根为父创建，服务层判定「父已有子」→ 自动开新分支；当前分支的 `line` 长度仍是 2，看起来像「没触发」。
+
+两处修复：
+
+1. **成功后跟随新头**：`loadBundle(workId, undefined, true)`。否则每次自动写都从旧版本再开一条分支，历史会被分支爆炸淹没。
+2. **只在分支头上自动产版**：`shouldAutoCheckpoint` 增加 `headIsTip` 判据（`not-tip` 直接跳过）。浏览历史时不该因为停顿就产版——那是最容易产生"幽灵分支"的路径。
+
+修复后真机结果：
+
+```
+新作品                    1 版
+首次编辑 + 静默 800ms     2 版（operation=自动检查点）
+二次编辑 + 静默 800ms     3 版        ← 再武装生效
+静默 2.2 秒不动           仍 3 版     ← 不刷历史
+```
+
+单测从 8 条增加到 9 条（新增 `not-tip`）。
