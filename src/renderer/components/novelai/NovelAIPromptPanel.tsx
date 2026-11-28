@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { FileDown, FileUp, GitBranch, History, Plus, RotateCcw, Save, Trash2 } from 'lucide-react'
 import { parsePromptDocument } from '../../../shared/prompt-blocks'
-import { createNovelaiDocument, type NovelaiJsonObject } from '../../../shared/novelai-document'
+import { createNovelaiDocument, type NovelaiDocument, type NovelaiJsonObject } from '../../../shared/novelai-document'
 import { encodeWorkspaceEditorState } from '../../../shared/workspace-editor-state'
 import { diffPromptVersions } from '../../../shared/prompt-diff'
 import { applyOrganizeSuggestions, organizePromptText, OrganizePlanError, type OrganizeSuggestion } from '../../../shared/novelai-organize'
@@ -10,6 +10,7 @@ import { Button } from '../ui/Button'
 import { EmptyState, PanelHeader } from '../ui/Feedback'
 import { useOptionalWorkspaceEditorState } from '../workspace/WorkspaceEditorHost'
 import { useNovelaiEditLease } from './use-novelai-edit-lease'
+import { AUTO_CHECKPOINT_DELAY_MS, shouldAutoCheckpoint } from './auto-checkpoint'
 import { commitNovelaiDraft, createNovelaiDraftState, redoNovelaiDraft, undoNovelaiAgent, undoNovelaiDraft, type NovelaiDraftCommit } from '../../stores/novelai-draft.store'
 import { createNovelaiWorkbenchState, readNovelaiWorkbenchState, type NovelaiWorkbenchState, type NovelaiWorkDraft } from '../../stores/novelai-workbench-state'
 import { NovelaiDocumentEditor } from './NovelaiDocumentEditor'
@@ -18,7 +19,7 @@ import { NovelaiDocumentEditor } from './NovelaiDocumentEditor'
 // the main-process service and are covered by tests; this component only presents them, and it
 // parses the draft with the same pure parser so the block list can never disagree with the text.
 type Work = { id: string; name: string; lastVersionId: string | null; revision: number; updatedAt?: string; lastUsedAt: string }
-type Version = { id: string; workId: string; parentId: string | null; number: number; branchId: string; branchNumber: number; snapshot: string; source: 'user' | 'agent'; operation: string; createdAt: string; deletedAt: string | null }
+type Version = { id: string; workId: string; parentId: string | null; number: number; branchId: string; branchNumber: number; snapshot: string; document?: NovelaiDocument | null; source: 'user' | 'agent'; operation: string; createdAt: string; deletedAt: string | null }
 type Branch = { id: string; name: string | null; branchNumber: number; number: number; tipVersionId: string; tipNumber: number; size: number }
 type Bundle = { work: Work; line: Version[]; branchName: string | null; deleted: Version[]; branches: Branch[] }
 type OrganizeRequest = { workId: string; versionId: string; expectedRevision: number; draft: string }
@@ -66,6 +67,7 @@ export function NovelAIPromptPanel() {
   const metadata = { ...document.generation, negativePrompt: document.negative, unknown: document.metadataUnknown }
   const selectedVersionId = slot?.selectedVersionId ?? null
   const lease = useNovelaiEditLease(bundle ? { kind: 'work', id: bundle.work.id } : null)
+  const leaseRef = useRef(lease); leaseRef.current = lease
   const readOnly = Boolean(!decodedState.ok || editor?.frozen || editor?.status === 'loading' || editor?.status === 'error' || bundle && lease.supported && lease.status !== 'ready')
   const draftSequence = useRef(0)
   const updateWorkbench = (update: (previous: NovelaiWorkbenchState) => NovelaiWorkbenchState): boolean => {
@@ -95,7 +97,7 @@ export function NovelAIPromptPanel() {
       const result = commitNovelaiDraft(saved.journal, input)
       if (!result.ok) { setError('修改未应用 [' + result.code + ']，当前草稿已保留'); return previous }
       accepted = true
-      if (result.changed) draftSequence.current++
+      if (result.changed) { draftSequence.current++; scheduleAutoCheckpoint() }
       if (result.historyTruncated) setNotice('撤销历史已达到容量限制，最早的记录已移出历史')
       return { ...previous, works: { ...previous.works, [bundle.work.id]: { ...saved, journal: result.state } } }
     })
@@ -139,6 +141,7 @@ export function NovelAIPromptPanel() {
   }, [editor?.registerTransferAdapter, bundle?.work.id, selectedVersionId, worksLoaded, works.length, decodedState.ok])
 
   const api = (typeof window !== 'undefined' ? (window as unknown as { api?: { novelai?: Record<string, (...args: unknown[]) => Promise<unknown>> } }).api?.novelai : undefined)
+  const apiRef = useRef(api); apiRef.current = api
   const metadataApi = typeof window !== 'undefined' ? window.api?.novelai?.metadata : undefined
 
   const loadBundle = useCallback(async (workId: string, branchId?: string, useTip = false) => {
@@ -183,10 +186,68 @@ export function NovelAIPromptPanel() {
 
   useEffect(() => { void refreshWorks().catch(cause => setError(String(cause))) }, [refreshWorks])
 
+  const loadBundleRef = useRef(loadBundle); loadBundleRef.current = loadBundle
+
   const blocks = useMemo(() => parsePromptDocument(draft).blocks, [draft])
   const current = bundle?.line.find(version => version.id === selectedVersionId) ?? null
   const dirty = !!current && draft !== current.snapshot
   const canSave = !!current && dirty && draft.trim().length > 0
+
+  // 自动检查点：用 ref 保存「最新可判定状态」，避免计时器闭包里拿到过期值。
+  const checkpointTimer = useRef<number | null>(null)
+  const autoState = useRef({ document, draft, head: current, readOnly, busy: false, leaseReady: false })
+  autoState.current = { document, draft, head: current, readOnly, busy: Boolean(busy), leaseReady: Boolean(bundle && (!lease.supported || lease.status === 'ready')) }
+
+  const runAutoCheckpoint = async () => {
+    const snapshot = autoState.current
+    const bundleNow = bundleRef.current
+    const api = apiRef.current
+    if (!api || !bundleNow || !snapshot.head) return
+    const decision = shouldAutoCheckpoint({
+      readOnly: snapshot.readOnly,
+      busy: snapshot.busy,
+      leaseReady: snapshot.leaseReady,
+      draft: snapshot.draft,
+      document: snapshot.document,
+      headSnapshot: snapshot.head.snapshot,
+      headDocument: snapshot.head.document ?? null,
+    })
+    if (!decision.create) return
+    try {
+      const edit = await leaseRef.current?.proof?.()
+      await api.createVersion({
+        workId: bundleNow.work.id,
+        parentVersionId: snapshot.head.id,
+        snapshot: snapshot.draft,
+        document: snapshot.document,
+        expectedRevision: bundleNow.work.revision,
+        operation: '自动检查点',
+        ...(edit ? { edit } : {}),
+      } as never)
+      setNotice('已自动检查点')
+      await loadBundleRef.current?.(bundleNow.work.id)
+    } catch (cause) {
+      // 别人先写了：不重试、不覆盖，只把界面同步到最新。
+      const message = String(cause)
+      if (/REVISION_CONFLICT/.test(message)) { await loadBundleRef.current?.(bundleNow.work.id); return }
+      setError(message)
+    }
+  }
+
+  // 卸载时取消待执行的检查点：否则组件已经没了还会在 800ms 后打一次 createVersion，
+  // 单测里就表现为「上一个用例的写操作漏到下一个用例」。
+  useEffect(() => () => {
+    if (checkpointTimer.current !== null) { window.clearTimeout(checkpointTimer.current); checkpointTimer.current = null }
+  }, [])
+
+  const scheduleAutoCheckpoint = () => {
+    if (checkpointTimer.current !== null) window.clearTimeout(checkpointTimer.current)
+    checkpointTimer.current = window.setTimeout(() => {
+      checkpointTimer.current = null
+      void runAutoCheckpoint()
+    }, AUTO_CHECKPOINT_DELAY_MS)
+  }
+
 
   const createWork = async () => {
     if (readOnly || !api || !newWorkName.trim()) return

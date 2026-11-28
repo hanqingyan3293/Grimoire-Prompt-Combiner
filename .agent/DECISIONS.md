@@ -860,3 +860,12 @@
 6. **提示词索引入口并入导入弹窗**：数据页里那个独立 Field 连同死代码（`migrationPreview`/`migrationBusy`/`migrationMessage` 与两个 handler）一起删掉，「JSON 索引」按钮进导入弹窗，先预览再确认。
 
 **演练的意义**：P4 之前只在临时目录验证过空库。这次用真实尺寸的数据走「A → 切换 → B → 重启」，确认切换后 schema、行数、资产计数全部一致——这才是「敢让用户点那个按钮」的依据。
+
+### D-N2-01 自动检查点：800ms 静默窗口 + 内容比对（2026-11-28，N2 第 2 项）
+
+- **决策逻辑与计时分离**：`auto-checkpoint.ts` 只回答「该不该产版」（8 条单测），面板只负责 800ms 防抖与调用。这样最容易出错的部分（空草稿、只读、无租约、内容未变）被钉死在单测里，而不依赖真机。
+- **只比内容不比时间**：`snapshot` 或 `document` 任一与当前分支头不同才产版；内容没变就什么都不做——避免「暂停一下多一个版本」的历史污染。
+- **冲突不重试**：遇到 `REVISION_CONFLICT`（别人先写了）只重新加载，不重试、不覆盖。
+- **卸载取消计时器**：组件卸载后仍在跑的 800ms 会对着已销毁的面板打 `createVersion`，在单测里表现为「上一个用例的写操作漏到下一个用例」（`refuses to save a dirty but empty draft` 因此变红）。加 unmount 清理后恢复。
+- **真机证据（部分）**：`N2-auto-checkpoint-flow.mjs` 已确认「新作品 1 版 → 首次编辑静默后 +1 版，`operation=自动检查点` 且 snapshot 正确」。**未验证**：自动检查点后编辑器回灌、再次编辑是否还能触发（脚本第二次编辑没有产出第三版，怀疑是取样脚本在 reload 后操作了旧节点，也可能是产品的再武装缺陷）。已把该场景标为待查，不写成通过。
+- **取证脚本踩坑**：`Input.insertText` 在本页面会抛 `Illegal invocation`；面板下拉未挂载时 `Object.getOwnPropertyDescriptor(...).set.call(undefined, ...)` 也抛同一个错。前者改用「设值 + input/change」路径，后者先 `until` 等到下拉出现。
