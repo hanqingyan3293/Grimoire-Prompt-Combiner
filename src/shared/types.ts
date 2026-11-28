@@ -345,6 +345,8 @@ export const IPC_CHANNELS = {
   STORAGE_BACKUPS_CREATE: "storage:backupsCreate",
   STORAGE_BACKUPS_RESTORE: "storage:backupsRestore",
   STORAGE_BACKUPS_PRUNE: "storage:backupsPrune",
+  STORAGE_BACKUPS_POLICY: "storage:backupsPolicy",
+  STORAGE_BACKUPS_SET_POLICY: "storage:backupsSetPolicy",
   STORAGE_DATA_ROOT_INFO: "storage:dataRootInfo",
   STORAGE_DATA_ROOT_SWITCH: "storage:dataRootSwitch",
   STORAGE_DATA_ROOT_RESET: "storage:dataRootReset",

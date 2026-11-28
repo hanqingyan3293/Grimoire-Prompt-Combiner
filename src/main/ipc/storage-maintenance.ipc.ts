@@ -6,7 +6,7 @@
 import { ipcMain, session } from 'electron'
 import { IPC_CHANNELS } from '../../shared/types'
 import { listTrash, moveToTrash, planCleanup, purgeTrash, restoreTrash } from '../services/storage-cleanup.service'
-import { createBackup, listBackups, pruneBackups, restoreBackup } from '../services/storage-backup.service'
+import { createBackup, listBackups, pruneBackups, readBackupPolicy, restoreBackup, writeBackupPolicy } from '../services/storage-backup.service'
 import { clearSizeCache } from '../services/storage-size.service'
 
 export function registerStorageMaintenanceIPC(): void {
@@ -51,4 +51,14 @@ export function registerStorageMaintenanceIPC(): void {
     return { restartRequired: true }
   })
   ipcMain.handle(IPC_CHANNELS.STORAGE_BACKUPS_PRUNE, async () => await pruneBackups())
+  ipcMain.handle(IPC_CHANNELS.STORAGE_BACKUPS_POLICY, async () => readBackupPolicy())
+  ipcMain.handle(IPC_CHANNELS.STORAGE_BACKUPS_SET_POLICY, async (_event, payload: unknown) => {
+    const record = (payload ?? {}) as { keep?: unknown; maxMb?: unknown }
+    const keep = Number(record.keep)
+    const maxMb = Number(record.maxMb)
+    if (!Number.isFinite(keep) || !Number.isFinite(maxMb)) throw new Error('保留策略参数无效')
+    const policy = writeBackupPolicy(keep, maxMb)
+    await pruneBackups()
+    return { keep: policy.keep, maxMb: Math.round(policy.maxBytes / 1024 / 1024) }
+  })
 }

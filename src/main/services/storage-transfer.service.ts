@@ -95,6 +95,25 @@ async function readZipEntry(zipPath: string, wanted: string, limitBytes = 8 * 10
   })
 }
 
+/** 列出 zip 里某前缀下的全部条目（用于还原 files/**）。 */
+async function listZipEntries(zipPath: string, prefix: string): Promise<Array<{ name: string; bytes: number }>> {
+  return await new Promise((resolve, reject) => {
+    yauzl.open(zipPath, { lazyEntries: true }, (error, zip) => {
+      if (error || !zip) { reject(error ?? new Error('无法打开压缩包')); return }
+      const found: Array<{ name: string; bytes: number }> = []
+      zip.on('entry', (entry: yauzl.Entry) => {
+        if (entry.fileName.startsWith(prefix) && !entry.fileName.endsWith('/')) {
+          found.push({ name: entry.fileName, bytes: entry.uncompressedSize })
+        }
+        zip.readEntry()
+      })
+      zip.on('end', () => resolve(found))
+      zip.on('error', reject)
+      zip.readEntry()
+    })
+  })
+}
+
 /** 把 zip 里的某个条目解到磁盘，同时算 sha256。 */
 async function extractZipEntry(zipPath: string, wanted: string, destPath: string): Promise<{ sha256: string; bytes: number }> {
   return await new Promise((resolve, reject) => {
@@ -124,6 +143,44 @@ async function extractZipEntry(zipPath: string, wanted: string, destPath: string
 
 function collectItemsFromInventory(entries: { id: string; label: string; domain: string; rows?: number }[]): BackupItem[] {
   return entries.map((entry) => ({ id: entry.id, label: entry.label, domain: entry.domain, ...(entry.rows !== undefined ? { rows: entry.rows } : {}) }))
+}
+
+/**
+ * 把包里的 files/** 还原到数据根。
+ * 只允许写到 `media/` 与 `models/` 下：manifest 是被导入方给的数据，不能让一个构造过的
+ * `files/../../etc/passwd` 写到任意位置（路径穿越）。
+ */
+async function restoreFilesFromZip(
+  zipPath: string,
+  entries: readonly BackupFile[],
+  onProgress?: ProgressSink,
+): Promise<{ restored: number; bytes: number; skipped: string[] }> {
+  const allowed = ['files/media/', 'files/models/']
+  const skipped: string[] = []
+  let restored = 0
+  let bytes = 0
+
+  for (const entry of entries) {
+    if (!entry.path.startsWith('files/')) continue
+    if (!allowed.some((prefix) => entry.path.startsWith(prefix))) { skipped.push(entry.path); continue }
+    const relative = entry.path.slice('files/'.length)
+    const target = path.join(dataRootPath(), relative)
+    const root = path.resolve(dataRootPath())
+    if (!path.resolve(target).startsWith(root + path.sep)) { skipped.push(entry.path); continue }
+
+    onProgress?.({ phase: 'writing', message: '还原 ' + relative })
+    await fsp.mkdir(path.dirname(target), { recursive: true })
+    const temp = target + '.restoring'
+    const extracted = await extractZipEntry(zipPath, entry.path, temp)
+    if (entry.sha256 && extracted.sha256 !== entry.sha256) {
+      await fsp.rm(temp, { force: true })
+      throw new Error('文件校验失败（sha256 不匹配）：' + entry.path + '，已中止，当前数据未被替换')
+    }
+    await fsp.rename(temp, target)
+    restored += 1
+    bytes += extracted.bytes
+  }
+  return { restored, bytes, skipped }
 }
 
 export interface ExportOptions {
@@ -340,6 +397,12 @@ export async function applyImport(filePath: string, options: ApplyImportOptions 
       dbPath = target
     }
 
+    // 先落文件再换库：文件缺失时整体失败，不会留下「库指向不存在的图片」。
+    if (inspection.kind === 'full' && inspection.files.some((entry) => entry.path.startsWith('files/'))) {
+      const restored = await restoreFilesFromZip(filePath, inspection.files, onProgress)
+      logEvent('info', 'storage', 'Backup files restored', { context: `${restored.restored} files, ${restored.bytes}B, skipped ${restored.skipped.length}` })
+    }
+
     onProgress?.({ phase: 'verifying', message: '正在校验并替换数据库' })
     const before = Date.now()
     importDatabase(dbPath)
@@ -382,6 +445,13 @@ function withDependencies(tables: readonly string[]): string[] {
   return sortTablesForImport([...result])
 }
 
+/** 可随包导出的文件目录：条目 id → 数据根下的相对目录。 */
+const SELECTABLE_FILE_ENTRIES: Record<string, string> = {
+  'files.media': 'media',
+  'files.models-wd14': 'models/wd14',
+  'files.models-clip': 'models/clip',
+}
+
 function tableFromEntryId(entryId: string): string | null {
   return entryId.startsWith('db.') ? entryId.slice(3) : null
 }
@@ -389,7 +459,8 @@ function tableFromEntryId(entryId: string): string | null {
 /** 按条目导出：每张表一个 NDJSON，manifest 记行数与 sha256，自动补父表。 */
 export async function exportSelection(entryIds: readonly string[], targetPath: string, onProgress?: ProgressSink): Promise<BackupManifest> {
   const requested = entryIds.map(tableFromEntryId).filter((table): table is string => Boolean(table))
-  if (requested.length === 0) throw new Error('没有可导出的条目')
+  const fileEntryIds = entryIds.filter((id) => SELECTABLE_FILE_ENTRIES[id])
+  if (requested.length === 0 && fileEntryIds.length === 0) throw new Error('没有可导出的条目')
   const tables = withDependencies(requested)
 
   const stagingDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'grimoire-selection-'))
@@ -419,6 +490,29 @@ export async function exportSelection(entryIds: readonly string[], targetPath: s
       zipEntries.push({ name: 'data/' + table + '.ndjson', filePath })
       files.push({ path: 'data/' + table + '.ndjson', bytes, sha256 })
       items.push({ id: 'db.' + table, label: table, domain: 'other', rows: rows.length, payload: 'data/' + table + '.ndjson' })
+    }
+
+    // 文件目录：按条目把整棵子树打进 files/**，与完整备份共用同一套校验格式。
+    for (const entryId of fileEntryIds) {
+      const relativeDir = SELECTABLE_FILE_ENTRIES[entryId]
+      const absoluteDir = dataRootPath(relativeDir)
+      if (!fs.existsSync(absoluteDir)) { items.push({ id: entryId, label: relativeDir, domain: 'other', rows: 0 }); continue }
+      let count = 0
+      const walkFiles = async (dir: string): Promise<void> => {
+        for (const item of await fsp.readdir(dir, { withFileTypes: true })) {
+          const full = path.join(dir, item.name)
+          if (item.isDirectory()) { await walkFiles(full); continue }
+          if (!item.isFile()) continue
+          const relative = path.relative(dataRootPath(), full).split(path.sep).join('/')
+          const name = 'files/' + relative
+          const bytes = (await fsp.stat(full)).size
+          files.push({ path: name, bytes, sha256: await sha256File(full) })
+          zipEntries.push({ name, filePath: full })
+          count += 1
+        }
+      }
+      await walkFiles(absoluteDir)
+      items.push({ id: entryId, label: relativeDir, domain: 'other', rows: count })
     }
 
     const manifest: BackupManifest = {
@@ -480,6 +574,13 @@ export async function importSelection(
   } catch (error) {
     try { db.run('ROLLBACK') } catch { /* 已经回滚 */ }
     throw error
+  }
+
+  // 文件放在写表成功之后：表写坏了就不该落一堆没有引用的图片。
+  const fileEntries = inspection.files.filter((entry) => entry.path.startsWith('files/'))
+  if (fileEntries.length > 0) {
+    const restored = await restoreFilesFromZip(filePath, fileEntries, onProgress)
+    logEvent('info', 'storage', 'Selection files restored', { context: `${restored.restored} files, ${restored.bytes}B` })
   }
 
   return {

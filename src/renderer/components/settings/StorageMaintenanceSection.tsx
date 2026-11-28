@@ -24,12 +24,15 @@ export function StorageMaintenanceSection({ onChanged }: { onChanged?: () => voi
   const [busy, setBusy] = useState<string | null>(null)
   const [message, setMessage] = useState<{ tone: 'success' | 'danger' | 'info'; text: string } | null>(null)
   const [cleanupOpen, setCleanupOpen] = useState(false)
+  const [policy, setPolicy] = useState<{ keep: number; maxMb: number }>({ keep: 7, maxMb: 200 })
+  const [policyOpen, setPolicyOpen] = useState(false)
 
   const load = useCallback(async () => {
     const api = window.api?.storage
     if (!api) return
     try {
-      const [plan, trashList, backupList] = await Promise.all([api.cleanupPlan(), api.trashList(), api.backupsList()])
+      const [plan, trashList, backupList, storedPolicy] = await Promise.all([api.cleanupPlan(), api.trashList(), api.backupsList(), api.backupsPolicy()])
+      if (storedPolicy) setPolicy({ keep: storedPolicy.keep, maxMb: Math.round(storedPolicy.maxBytes / 1024 / 1024) })
       setCandidates(Array.isArray(plan) ? plan : [])
       setTrash(Array.isArray(trashList) ? trashList : [])
       setBackups(Array.isArray(backupList) ? backupList : [])
@@ -58,6 +61,39 @@ export function StorageMaintenanceSection({ onChanged }: { onChanged?: () => voi
       onChanged?.()
     } catch (error) {
       setMessage({ tone: 'danger', text: error instanceof Error ? error.message : '清理失败' })
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  const purgeTrash = async () => {
+    const api = window.api?.storage
+    if (!api) return
+    setBusy('purge')
+    try {
+      const result = await api.trashPurge()
+      setMessage({ tone: 'success', text: `已彻底删除 ${result.removed} 项，释放 ${formatStorageBytes(result.bytes)}。` })
+      await load()
+      onChanged?.()
+    } catch (error) {
+      setMessage({ tone: 'danger', text: error instanceof Error ? error.message : '清空失败' })
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  const savePolicy = async () => {
+    const api = window.api?.storage
+    if (!api) return
+    setBusy('policy')
+    try {
+      const saved = await api.backupsSetPolicy({ keep: policy.keep, maxMb: policy.maxMb })
+      setPolicy({ keep: saved.keep, maxMb: saved.maxMb })
+      setPolicyOpen(false)
+      setMessage({ tone: 'success', text: `保留策略已更新：最近 ${saved.keep} 份、上限 ${saved.maxMb}MB。` })
+      await load()
+    } catch (error) {
+      setMessage({ tone: 'danger', text: error instanceof Error ? error.message : '保存失败' })
     } finally {
       setBusy(null)
     }
@@ -107,6 +143,7 @@ export function StorageMaintenanceSection({ onChanged }: { onChanged?: () => voi
           <Button size="sm" variant="ghost" icon={HardDriveDownload} onClick={() => void runBackup()} disabled={busy !== null}>
             {busy === 'backup' ? '备份中' : '立即备份'}
           </Button>
+          <Button size="sm" variant="ghost" onClick={() => setPolicyOpen(true)} disabled={busy !== null}>保留策略</Button>
           <Button size="sm" variant="ghost" icon={RefreshCw} onClick={() => void load()} disabled={busy !== null}>刷新</Button>
         </div>
       </div>
@@ -120,7 +157,7 @@ export function StorageMaintenanceSection({ onChanged }: { onChanged?: () => voi
 
       {/* 自动备份列表 */}
       <div className="space-y-1">
-        <div className="text-[11px] font-medium text-[var(--color-text-secondary)]">自动备份（每天一次，保留最近 7 份且不超过 200MB）</div>
+        <div className="text-[11px] font-medium text-[var(--color-text-secondary)]">自动备份（每天一次，保留最近 {policy.keep} 份且不超过 {policy.maxMb}MB）</div>
         {backups.length === 0 && <div className="text-[11px] text-[var(--color-text-secondary)]">还没有备份；应用首次运行当天会自动做一份。</div>}
         {backups.slice(0, 7).map((record) => (
           <div key={record.path} className="flex min-w-0 items-center gap-2 text-[11px]">
@@ -134,7 +171,12 @@ export function StorageMaintenanceSection({ onChanged }: { onChanged?: () => voi
       {/* 待清理区 */}
       {trash.length > 0 && (
         <div className="space-y-1">
-          <div className="text-[11px] font-medium text-[var(--color-text-secondary)]">待清理区（可还原）</div>
+          <div className="flex items-center gap-2">
+            <span className="text-[11px] font-medium text-[var(--color-text-secondary)]">待清理区（可还原）</span>
+            <Button size="sm" variant="ghost" className="ml-auto" onClick={() => void purgeTrash()} disabled={busy !== null}>
+              {busy === 'purge' ? '清空中' : '全部清空'}
+            </Button>
+          </div>
           {trash.slice(0, 6).map((record) => (
             <div key={record.id} className="flex min-w-0 items-center gap-2 text-[11px]">
               <span className="min-w-0 flex-1 truncate" title={record.originalPath}>{record.label}</span>
@@ -144,6 +186,28 @@ export function StorageMaintenanceSection({ onChanged }: { onChanged?: () => voi
           ))}
         </div>
       )}
+
+      <Modal title="备份保留策略" open={policyOpen} onClose={() => setPolicyOpen(false)} maxWidth="max-w-sm">
+        <div className="space-y-3 text-sm">
+          <p className="text-xs text-[var(--color-text-secondary)]">超过份数或总量的最旧备份会被自动删除。</p>
+          <label className="flex items-center gap-2 text-xs">
+            保留份数
+            <input type="number" min={1} max={60} className="ui-field w-20" value={policy.keep}
+              onChange={(event) => setPolicy((current) => ({ ...current, keep: Number(event.target.value) || 1 }))} />
+          </label>
+          <label className="flex items-center gap-2 text-xs">
+            总量上限（MB）
+            <input type="number" min={50} max={20000} className="ui-field w-24" value={policy.maxMb}
+              onChange={(event) => setPolicy((current) => ({ ...current, maxMb: Number(event.target.value) || 200 }))} />
+          </label>
+          <div className="flex justify-end gap-2">
+            <Button size="sm" variant="ghost" onClick={() => setPolicyOpen(false)} disabled={busy === 'policy'}>取消</Button>
+            <Button size="sm" variant="primary" onClick={() => void savePolicy()} disabled={busy === 'policy'}>
+              {busy === 'policy' ? '保存中' : '保存'}
+            </Button>
+          </div>
+        </div>
+      </Modal>
 
       <Modal title="清理" open={cleanupOpen} onClose={() => setCleanupOpen(false)} maxWidth="max-w-lg">
         <div className="space-y-3 text-sm">

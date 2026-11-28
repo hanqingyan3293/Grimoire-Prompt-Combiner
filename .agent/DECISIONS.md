@@ -847,3 +847,16 @@
 - **迁移是复制不是移动**：`switchDataRoot()` 用 `VACUUM INTO` 生成一致快照、递归复制 media/models/logs/backups，写 `boot.json`，**源目录原样保留**。删数据应该是用户确认后另行操作。
 - **缓存按 (exeDir, userData) 失效**：最初 `resolved` 只记一次，导致测试在同一进程换临时目录后仍指向旧路径，5 个既有用例连环失败（`settings.key` UNIQUE、`agent_session_read_model` 不存在）。改成 key 变化即重解析。
 - **实测**：`boot.json` 指向临时目录 → 重启后 `mode=custom`、库在 `<temp>/grimoire.db`、`profiles/` 与日志同根；删掉该库再重启 → `mode=default`、`boot.json` 被作废、日志出现 `[data-root] 自定义数据根缺少数据库，已回退到默认位置`。
+
+### D-TAIL-01 数据控制台收尾：让「完整备份」真的完整（2026-11-28）
+
+六项遗留一次收掉，每项都有实测：
+
+1. **媒体随包恢复**（原缺陷：导出带媒体、导入只解 db）。`restoreFilesFromZip()` 只允许写 `files/media/` 与 `files/models/`，且校验 `path.resolve(target)` 必须落在数据根内——manifest 是被导入方给的数据，不能让构造过的 `files/../../x` 写到任意位置。逐个文件核对 sha256，**先落文件再换库**：文件缺失时整体失败，不留下「库指向不存在的图片」。
+2. **选择性导出/导入带文件**：`files.media` / `files.models-wd14` / `files.models-clip` 现在会真的打进包（之前选这些 id 会被静默忽略）；导入在写表成功之后还原文件。
+3. **真实数据迁移演练**：用真实库的 `VACUUM INTO` 快照（schema 42、4589 标签、1862 资产）建演练根 A → 应用从 A 启动（boot 360ms，计数一致）→ 用界面里的切换把它迁到 B（2 文件 15.8MB，0 跳过）→ 重启从 B 启动（boot 327ms，资产 1862、标签组 1，与基线一致）。
+4. **待清理区可清空**：`trashPurge()` 接进 UI；实测造 2 条 trash → 清空返回 `{removed:2, bytes:1MB}` → 列表归零。
+5. **备份保留策略可配置**：`storage.backup.keep` / `storage.backup.maxMb` 落 settings，`pruneBackups()` 读它（默认 7 份 / 200MB，非法值回落）；UI 弹窗可改。实测写入 2 份后回读一致。
+6. **提示词索引入口并入导入弹窗**：数据页里那个独立 Field 连同死代码（`migrationPreview`/`migrationBusy`/`migrationMessage` 与两个 handler）一起删掉，「JSON 索引」按钮进导入弹窗，先预览再确认。
+
+**演练的意义**：P4 之前只在临时目录验证过空库。这次用真实尺寸的数据走「A → 切换 → B → 重启」，确认切换后 schema、行数、资产计数全部一致——这才是「敢让用户点那个按钮」的依据。

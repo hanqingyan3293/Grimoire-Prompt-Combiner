@@ -459,6 +459,8 @@ export interface GrimoireAPI {
     backupsCreate: () => Promise<{ path: string; bytes: number; createdAt: string }>
     backupsRestore: (filePath: string) => Promise<{ restartRequired: boolean }>
     backupsPrune: () => Promise<number>
+    backupsPolicy: () => Promise<{ keep: number; maxBytes: number }>
+    backupsSetPolicy: (payload: { keep: number; maxMb: number }) => Promise<{ keep: number; maxMb: number }>
     exportBackup: (options?: { includeMedia?: boolean }) => Promise<{ path: string; manifest: BackupManifest } | null>
     exportSelection: (entryIds: string[]) => Promise<{ path: string; manifest: BackupManifest } | null>
     exportDiagnostics: () => Promise<{ path: string; manifest: BackupManifest } | null>

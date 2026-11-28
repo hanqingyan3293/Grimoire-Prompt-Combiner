@@ -7,7 +7,7 @@
 //  * 进度来自主进程事件 `storage:transferProgress`，失败时保留对话框并显示原因。
 
 import { useEffect, useRef, useState } from 'react'
-import { AlertTriangle, CheckCircle2, Database, Download, FileArchive, Info, LoaderCircle, Upload } from 'lucide-react'
+import { AlertTriangle, CheckCircle2, Database, Download, FileArchive, FileText, Info, LoaderCircle, Upload } from 'lucide-react'
 import { Button } from '../ui/Button'
 import { Modal } from '../ui/Modal'
 import { formatStorageBytes, type StorageEntry, type StorageInventory } from '../../../shared/storage-types'
@@ -42,6 +42,7 @@ export function StorageTransferActions({ inventory, onImported }: { inventory: S
   const [inspection, setInspection] = useState<ImportInspection | null>(null)
   const [importTables, setImportTables] = useState<Record<string, boolean>>({})
   const [conflict, setConflict] = useState<Conflict>('keep-both')
+  const [indexPreview, setIndexPreview] = useState<{ token: string; fingerprint: string; total: number; additions: number; duplicates: number; skipped: number; warnings: string[] } | null>(null)
   const [progress, setProgress] = useState<TransferProgress | null>(null)
   const unsubscribe = useRef<(() => void) | null>(null)
 
@@ -109,6 +110,40 @@ export function StorageTransferActions({ inventory, onImported }: { inventory: S
     }
   }
 
+  const pickPromptIndex = async () => {
+    const api = window.api as unknown as { migration?: { selectFriendPrompts?: () => Promise<unknown> } }
+    if (!api.migration?.selectFriendPrompts) return
+    setBusy('inspect')
+    try {
+      const result = await api.migration.selectFriendPrompts() as typeof indexPreview
+      if (!result) { setBusy(null); return }
+      setIndexPreview(result)
+      setInspection(null)
+      setImportOpen(true)
+    } catch (error) {
+      setMessage({ tone: 'danger', text: error instanceof Error ? error.message : '无法读取该索引文件' })
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  const runIndexImport = async () => {
+    const api = window.api as unknown as { migration?: { importFriendPrompts?: (token: string, fingerprint: string) => Promise<unknown> } }
+    if (!api.migration?.importFriendPrompts || !indexPreview) return
+    setBusy('apply')
+    try {
+      await api.migration.importFriendPrompts(indexPreview.token, indexPreview.fingerprint)
+      setImportOpen(false)
+      setIndexPreview(null)
+      setMessage({ tone: 'success', text: `已从提示词索引导入 ${indexPreview.additions} 条。` })
+      onImported?.()
+    } catch (error) {
+      setMessage({ tone: 'danger', text: error instanceof Error ? error.message : '导入失败' })
+    } finally {
+      setBusy(null)
+    }
+  }
+
   const runImport = async () => {
     const api = window.api?.storage
     if (!api || !inspection) return
@@ -150,6 +185,7 @@ export function StorageTransferActions({ inventory, onImported }: { inventory: S
         <Button size="sm" variant="ghost" icon={Upload} onClick={() => void pickImport()} disabled={busy !== null}>
           {busy === 'inspect' ? '识别中' : '导入'}
         </Button>
+        <Button size="sm" variant="ghost" icon={FileText} onClick={() => void pickPromptIndex()} disabled={busy !== null}>JSON 索引</Button>
         <Button size="sm" variant="ghost" icon={FileArchive} onClick={() => void runDiagnostics()} disabled={busy !== null}>
           {busy === 'diagnostics' ? '导出中' : '诊断包'}
         </Button>
@@ -213,8 +249,30 @@ export function StorageTransferActions({ inventory, onImported }: { inventory: S
         </div>
       </Modal>
 
-      <Modal title="导入备份" open={importOpen} onClose={() => setImportOpen(false)} maxWidth="max-w-lg">
-        {inspection && (
+      <Modal title="导入备份" open={importOpen} onClose={() => { setImportOpen(false); setIndexPreview(null) }} maxWidth="max-w-lg">
+        {indexPreview && (
+          <div className="space-y-3 text-sm">
+            <div className="rounded-[var(--radius-md)] border border-[var(--color-border)] p-2 text-xs">
+              <div className="font-medium">提示词索引（JSON）</div>
+              <div className="mt-1 text-[10px] text-[var(--color-text-secondary)]">
+                共 {indexPreview.total} 条 · 可导入 {indexPreview.additions} · 重复 {indexPreview.duplicates} · 跳过 {indexPreview.skipped}
+              </div>
+            </div>
+            {indexPreview.warnings.length > 0 && (
+              <div className="ui-inline-note ui-inline-note-warning text-[11px]" role="status">
+                <AlertTriangle size={14} aria-hidden="true" /><span>{indexPreview.warnings.join('；')}</span>
+              </div>
+            )}
+            <div className="text-[11px] text-[var(--color-text-secondary)]">导入会写入提示词资产库，不会导入任何 API Key。</div>
+            <div className="flex justify-end gap-2">
+              <Button size="sm" variant="ghost" onClick={() => { setImportOpen(false); setIndexPreview(null) }} disabled={busy === 'apply'}>取消</Button>
+              <Button size="sm" variant="primary" icon={Upload} onClick={() => void runIndexImport()} disabled={busy === 'apply' || indexPreview.additions === 0}>
+                {busy === 'apply' ? '导入中' : `确认导入 ${indexPreview.additions} 条`}
+              </Button>
+            </div>
+          </div>
+        )}
+        {!indexPreview && inspection && (
           <div className="space-y-3 text-sm">
             <div className="rounded-[var(--radius-md)] border border-[var(--color-border)] p-2 text-xs">
               <div className="flex items-center gap-2">

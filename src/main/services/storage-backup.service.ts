@@ -28,6 +28,8 @@ const BACKUP_DIR_NAME = 'backups'
 const KEEP_COUNT = 7
 const MAX_TOTAL_BYTES = 200 * 1024 * 1024
 const SETTINGS_KEY = 'storage.backup.lastRun'
+const KEEP_SETTING = 'storage.backup.keep'
+const MAX_MB_SETTING = 'storage.backup.maxMb'
 
 export interface BackupRecord {
   readonly path: string
@@ -82,14 +84,44 @@ export async function listBackups(): Promise<BackupRecord[]> {
 }
 
 /** 保留最近 N 份且总量不超过上限；先按数量，再按总量从最旧开始删。 */
-export async function pruneBackups(keep = KEEP_COUNT, maxBytes = MAX_TOTAL_BYTES): Promise<number> {
+/** 读用户配置的保留策略；没配置或非法就回落到默认值（7 份 / 200MB）。 */
+export function readBackupPolicy(): { keep: number; maxBytes: number } {
+  try {
+    const db = getDatabase()
+    const rows = db.exec('SELECT key, value FROM settings WHERE key IN (?, ?)', [KEEP_SETTING, MAX_MB_SETTING])[0]?.values ?? []
+    const map = new Map(rows.map((row) => [String(row[0]), String(row[1])]))
+    const keep = Number(map.get(KEEP_SETTING))
+    const maxMb = Number(map.get(MAX_MB_SETTING))
+    return {
+      keep: Number.isFinite(keep) && keep >= 1 && keep <= 60 ? Math.floor(keep) : KEEP_COUNT,
+      maxBytes: Number.isFinite(maxMb) && maxMb >= 50 && maxMb <= 20000 ? Math.floor(maxMb) * 1024 * 1024 : MAX_TOTAL_BYTES,
+    }
+  } catch {
+    return { keep: KEEP_COUNT, maxBytes: MAX_TOTAL_BYTES }
+  }
+}
+
+export function writeBackupPolicy(keep: number, maxMb: number): { keep: number; maxBytes: number } {
+  const safeKeep = Math.min(60, Math.max(1, Math.floor(keep)))
+  const safeMb = Math.min(20000, Math.max(50, Math.floor(maxMb)))
+  const db = getDatabase()
+  const upsert = 'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value'
+  db.run(upsert, [KEEP_SETTING, String(safeKeep)])
+  db.run(upsert, [MAX_MB_SETTING, String(safeMb)])
+  return { keep: safeKeep, maxBytes: safeMb * 1024 * 1024 }
+}
+
+export async function pruneBackups(keep?: number, maxBytes?: number): Promise<number> {
+  const policy = readBackupPolicy()
+  const effectiveKeep = keep ?? policy.keep
+  const effectiveMax = maxBytes ?? policy.maxBytes
   const records = await listBackups()
   let removed = 0
   let total = records.reduce((sum, record) => sum + record.bytes, 0)
   const survivors: BackupRecord[] = []
   records.forEach((record, index) => {
-    const overCount = index >= keep
-    const overBytes = total > maxBytes
+    const overCount = index >= effectiveKeep
+    const overBytes = total > effectiveMax
     if (overCount || overBytes) {
       total -= record.bytes
       removed += 1

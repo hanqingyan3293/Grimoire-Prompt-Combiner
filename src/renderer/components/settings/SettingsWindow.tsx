@@ -122,9 +122,6 @@ export function SettingsWindow({ onClose, embedded = false }: { onClose?: () => 
     })
   }, [editor?.registerTransferAdapter, showProviderEditor])
 
-  const [migrationPreview, setMigrationPreview] = useState<Awaited<ReturnType<typeof window.api.migration.selectFriendPrompts>>>(null)
-  const [migrationBusy, setMigrationBusy] = useState(false)
-  const [migrationMessage, setMigrationMessage] = useState('')
   const [dataBusy, setDataBusy] = useState<'export' | 'import' | 'logs' | null>(null)
   const [dataMessage, setDataMessage] = useState<{ tone: 'success' | 'danger' | 'info'; text: string } | null>(null)
   const [errorLogs, setErrorLogs] = useState<Awaited<ReturnType<typeof window.api.error.getAll>>>([])
@@ -164,30 +161,6 @@ export function SettingsWindow({ onClose, embedded = false }: { onClose?: () => 
     "chat.send": "发送消息", "chat.newline": "换行",
     "global.search": "搜索", "global.undo": "撤销",
     "global.redo": "重做", "global.copy": "复制", "global.close": "关闭窗口",
-  }
-
-  const selectFriendPromptIndex = async () => {
-    setMigrationMessage('')
-    try {
-      setMigrationPreview(await window.api.migration.selectFriendPrompts())
-    } catch (error) {
-      setMigrationMessage(error instanceof Error ? error.message : '扫描失败')
-    }
-  }
-
-  const importFriendPromptIndex = async () => {
-    if (!migrationPreview) return
-    setMigrationBusy(true)
-    setMigrationMessage('')
-    try {
-      const result = await window.api.migration.importFriendPrompts(migrationPreview.token, migrationPreview.fingerprint)
-      setMigrationMessage(`导入完成：新增 ${result.addedCount} 条，重复 ${result.duplicates.length} 条，跳过 ${result.skipped} 条`)
-      setMigrationPreview(null)
-    } catch (error) {
-      setMigrationMessage(error instanceof Error ? error.message : '导入失败')
-    } finally {
-      setMigrationBusy(false)
-    }
   }
 
   const runDatabaseAction = async (action: 'export' | 'import') => {
@@ -586,24 +559,7 @@ export function SettingsWindow({ onClose, embedded = false }: { onClose?: () => 
                 <Button icon={Upload} onClick={() => void runDatabaseAction('import')} disabled={dataBusy !== null} className='flex-1'>导入数据库</Button>
               </div>
             </Field>
-            <Field label="提示词索引（JSON）导入" desc="从一个 JSON 索引文件导入提示词到资产库；先扫描预览，再确认导入，不会导入 API Key">
-              <Button icon={RefreshCw} onClick={() => void selectFriendPromptIndex()} disabled={migrationBusy} className='w-full'>选择提示词索引文件</Button>
-              {migrationPreview && (
-                <div className="ui-list-card ui-list-card-no-hover mt-3 space-y-3 p-3 text-sm">
-                  <div className="grid grid-cols-3 gap-2 text-center">
-                    <Metric label='可导入' value={migrationPreview.additions} tone='accent' />
-                    <Metric label='重复' value={migrationPreview.duplicates} tone='warning' />
-                    <Metric label='跳过' value={migrationPreview.skipped} tone='neutral' />
-                  </div>
-                  {migrationPreview.warnings.map(warning => <div key={warning} className="ui-inline-note ui-inline-note-warning text-xs"><AlertTriangle size={14} className='shrink-0' aria-hidden='true' /><span>{warning}</span></div>)}
-                  <div className="flex gap-2">
-                    <Button variant='primary' icon={Upload} onClick={() => void importFriendPromptIndex()} disabled={migrationBusy || migrationPreview.additions === 0} className='flex-1'>确认导入</Button>
-                    <Button onClick={() => setMigrationPreview(null)} disabled={migrationBusy} className='flex-1'>取消</Button>
-                  </div>
-                </div>
-              )}
-              {migrationMessage && <div className='ui-inline-note ui-inline-note-info mt-3 text-xs' role='status'><Info size={14} aria-hidden='true' /><span>{migrationMessage}</span></div>}
-            </Field>
+
             <Field label='诊断日志' desc='读取应用已脱敏的错误记录，便于开发阶段定位问题'>
               <Button icon={RefreshCw} onClick={() => void loadErrorLogs()} disabled={dataBusy !== null}>{dataBusy === 'logs' ? '读取中' : '刷新诊断日志'}</Button>
               {errorLogs.length > 0 && <div className='mt-3 max-h-64 space-y-2 overflow-auto'>{errorLogs.slice(0, 20).map(log => <article key={log.id} className='ui-list-card ui-list-card-no-hover p-3'><div className='flex items-start justify-between gap-3'><div className='min-w-0 text-xs font-medium text-[var(--color-danger)]'>{log.message}</div><Badge>{log.created_at}</Badge></div>{log.context && <div className='mt-2 text-[11px] text-[var(--color-text-secondary)]'>{log.context}</div>}</article>)}</div>}
