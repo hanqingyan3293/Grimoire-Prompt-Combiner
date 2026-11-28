@@ -112,9 +112,9 @@ describe('NovelAI prompt version tree (M6.2)', () => {
 
   it('names branches and reads them back', () => {
     const { work, root } = createNovelaiWork({ name: 'w', snapshot: 'a' })
-    setNovelaiBranchName(work.id, root.branchId, '主线')
+    setNovelaiBranchName({ workId: work.id, branchId: root.branchId, name: '主线', expectedRevision: getNovelaiWork(work.id)!.revision })
     expect(getNovelaiBranchName(root.branchId)).toBe('主线')
-    setNovelaiBranchName(work.id, root.branchId, '主线 2')
+    setNovelaiBranchName({ workId: work.id, branchId: root.branchId, name: '主线 2', expectedRevision: getNovelaiWork(work.id)!.revision })
     expect(getNovelaiBranchName(root.branchId)).toBe('主线 2')
   })
 
@@ -153,10 +153,26 @@ describe('NovelAI prompt version tree (M6.2)', () => {
       expect(() => softDeleteNovelaiVersion({ workId: work.id, versionId: second.id, mode: 'single', expectedRevision: 3 })).toThrow(/children/i)
     })
 
-    it('deletes a whole branch including descendants and its name', () => {
+    it('rename bumps the work revision so other editors notice', () => {
+    const { work, root } = build()
+    const before = getNovelaiWork(work.id)!.revision
+    setNovelaiBranchName({ workId: work.id, branchId: root.branchId, name: '主线', expectedRevision: before })
+    expect(getNovelaiWork(work.id)!.revision).toBe(before + 1)
+    expect(getNovelaiBranchName(root.branchId)).toBe('主线')
+  })
+
+  it('rename refuses a stale revision and leaves the name untouched', () => {
+    const { work, root } = build()
+    setNovelaiBranchName({ workId: work.id, branchId: root.branchId, name: '主线', expectedRevision: getNovelaiWork(work.id)!.revision })
+    expect(() => setNovelaiBranchName({ workId: work.id, branchId: root.branchId, name: '偷改', expectedRevision: 1 })).toThrow(/REVISION_CONFLICT/)
+    expect(getNovelaiBranchName(root.branchId)).toBe('主线')
+  })
+
+  it('deletes a whole branch including descendants and its name', () => {
       const { work, root, second, third } = build()
-      setNovelaiBranchName(work.id, root.branchId, '主线')
-      const result = softDeleteNovelaiVersion({ workId: work.id, versionId: root.id, mode: 'branch', expectedRevision: 3 })
+      setNovelaiBranchName({ workId: work.id, branchId: root.branchId, name: '主线', expectedRevision: getNovelaiWork(work.id)!.revision })
+      // 改名会 bump revision（N2 第 5 项），后续删除用当前 revision 而不是写死的 3。
+      const result = softDeleteNovelaiVersion({ workId: work.id, versionId: root.id, mode: 'branch', expectedRevision: getNovelaiWork(work.id)!.revision })
       expect(result.deleted.sort()).toEqual([root.id, second.id, third.id].sort())
       expect(listNovelaiBranchLine(work.id)).toEqual([])
       expect(getNovelaiBranchName(root.branchId)).toBeNull()

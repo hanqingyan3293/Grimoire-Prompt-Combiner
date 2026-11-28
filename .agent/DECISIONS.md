@@ -913,3 +913,14 @@
 - 任一不同 → 产版，并把这版实际写入的 document 用同一份 `nextDocument`（判定与写入不会出现"判的是 A、写的是 B"）。
 
 新增 2 条测试：raw 相同仅文档变化 → 产版且角色保留；raw 与文档全同 → `unchanged` 且返回父版本。
+
+### D-N2-03 分支改名必须有 revision（2026-11-28，N2 第 5 项）
+
+原来 `setNovelaiBranchName` 只调 `assertWrite`（租约），**没有 expectedRevision，也不 bump revision**。后果：
+
+- 两个编辑器并发改名 → 最后写入者赢，没有任何冲突提示；
+- 改名之后 work.revision 不变 → 别的编辑器察觉不到「这个作品的元数据变了」，继续用旧 revision 写版本也不会冲突。
+
+改为 `setNovelaiBranchName({ workId, branchId, name, expectedRevision, owner })`：revision 不符直接 `REVISION_CONFLICT`，成功则在单事务里写名字 + `revision=revision+1`。
+
+连带修正一个测试：`deletes a whole branch…` 里在改名后仍用写死的 `expectedRevision: 3` 删分支——现在改名会把 revision 推到 4，这条断言按新契约改成读当前 revision。新增两条契约测试（改名 bump revision / 过期 revision 被拒且名字不变）。

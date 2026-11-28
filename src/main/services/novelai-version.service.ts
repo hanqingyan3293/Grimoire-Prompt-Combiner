@@ -275,16 +275,31 @@ export function listNovelaiBranches(workId: string): NovelaiBranchSummary[] {
   })
 }
 
-export function setNovelaiBranchName(workId: string, branchId: string, name: string, owner?: NovelaiEditOwner): void {
-  novelaiEditSessions.assertWrite({ kind: 'work', id: workId }, owner)
+export function setNovelaiBranchName(input: { workId: string; branchId: string; name: string; expectedRevision: number; owner?: NovelaiEditOwner }): void {
+  const { workId, branchId, expectedRevision } = input
+  novelaiEditSessions.assertWrite({ kind: 'work', id: workId }, input.owner)
   const work = getNovelaiWork(workId)
   if (!work) throw new NovelaiVersionError('WORK_NOT_FOUND', 'work not found')
+  // 改名是真实写操作：必须带 revision，否则两个编辑器并发改名会「最后写入者赢」，
+  // 而且不 bump revision 的话别人根本察觉不到分支名变了。
+  if (!Number.isInteger(expectedRevision) || expectedRevision !== work.revision) {
+    throw new NovelaiVersionError('REVISION_CONFLICT', 'work changed since revision ' + expectedRevision)
+  }
   const branch = getNovelaiVersion(branchId)
   if (!branch || branch.workId !== workId) throw new NovelaiVersionError('VERSION_NOT_FOUND', 'branch not found in this work')
-  const clean = text(name, 'name', 60).trim()
+  const clean = text(input.name, 'name', 60).trim()
   if (!clean) throw new NovelaiVersionError('INVALID_INPUT', 'branch name is required')
-  getDatabase().run('INSERT INTO novelai_branch_name (branch_id,work_id,name,created_at) VALUES (?,?,?,?) ON CONFLICT(branch_id) DO UPDATE SET name=excluded.name', [branchId, workId, clean, now()])
-  saveDatabase()
+  const db = getDatabase()
+  db.exec('BEGIN IMMEDIATE')
+  try {
+    db.run('INSERT INTO novelai_branch_name (branch_id,work_id,name,created_at) VALUES (?,?,?,?) ON CONFLICT(branch_id) DO UPDATE SET name=excluded.name', [branchId, workId, clean, now()])
+    db.run('UPDATE novelai_work SET revision=revision+1, last_used_at=? WHERE id=?', [now(), workId])
+    db.exec('COMMIT')
+    saveDatabase()
+  } catch (error) {
+    try { db.exec('ROLLBACK') } catch {}
+    throw error
+  }
 }
 
 export function getNovelaiBranchName(branchId: string): string | null {

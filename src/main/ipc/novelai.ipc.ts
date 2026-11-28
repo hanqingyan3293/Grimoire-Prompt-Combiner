@@ -136,7 +136,13 @@ export function registerNovelaiIPC(): void {
   ipcMain.handle(IPC_CHANNELS.NOVELAI_BRANCH_LIST, (_event, workId: unknown) => listNovelaiBranches(String(workId ?? '')))
   ipcMain.handle(IPC_CHANNELS.NOVELAI_BRANCH_RENAME, (event, input: unknown) => {
     const value = record(input)
-    setNovelaiBranchName(String(value.workId ?? ''), String(value.branchId ?? ''), String(value.name ?? ''), editOwner(event, value))
+    setNovelaiBranchName({
+      workId: String(value.workId ?? ''),
+      branchId: String(value.branchId ?? ''),
+      name: String(value.name ?? ''),
+      expectedRevision: value.expectedRevision as number,
+      owner: editOwner(event, value),
+    })
     return true
   })
   ipcMain.handle(IPC_CHANNELS.NOVELAI_ASSET_LIST, (_event, kind: unknown) => listNovelaiAssets(typeof kind === 'string' && kind ? kind as never : undefined))

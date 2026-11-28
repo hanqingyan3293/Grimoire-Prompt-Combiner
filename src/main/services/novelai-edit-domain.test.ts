@@ -20,7 +20,7 @@ describe('W1 leases protect actual domain mutations',()=>{
  });
  it('blocks an Agent or legacy writer from modifying a user-owned work',()=>{
   const work=createNovelaiWork({name:'work',snapshot:'raw'});const owner=windowOwner();const lease=novelaiEditSessions.acquire({kind:'work',id:work.work.id},owner);
-  const input={workId:work.work.id,parentVersionId:work.root.id,snapshot:'agent change',source:'agent' as const,expectedRevision:work.work.revision};expect(()=>createNovelaiVersion({...input,owner:{kind:'runtime',sessionId:'owned-session'}} as never)).toThrow('EDIT_LOCKED');expect(()=>setNovelaiBranchName(work.work.id,work.root.branchId,'stolen')).toThrow('EDIT_LOCKED');expect(getNovelaiWork(work.work.id)?.revision).toBe(work.work.revision);
+  const input={workId:work.work.id,parentVersionId:work.root.id,snapshot:'agent change',source:'agent' as const,expectedRevision:work.work.revision};expect(()=>createNovelaiVersion({...input,owner:{kind:'runtime',sessionId:'owned-session'}} as never)).toThrow('EDIT_LOCKED');expect(()=>setNovelaiBranchName({ workId: work.work.id, branchId: work.root.branchId, name: 'stolen', expectedRevision: getNovelaiWork(work.work.id)!.revision })).toThrow('EDIT_LOCKED');expect(getNovelaiWork(work.work.id)?.revision).toBe(work.work.revision);
   const saved=createNovelaiVersion({...input,source:'user',owner:{...owner,leaseId:lease.leaseId}} as never);expect(saved.version.snapshot).toBe('agent change');
  });
  it('blocks restore while another editor owns the work',()=>{

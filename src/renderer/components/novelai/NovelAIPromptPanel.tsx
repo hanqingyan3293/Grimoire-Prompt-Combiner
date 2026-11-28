@@ -400,7 +400,7 @@ export function NovelAIPromptPanel() {
   const renameBranch = async () => {
     if (readOnly || !api || !bundle || !current || !branchName.trim()) return
     setBusy(true); setError(null)
-    try { const edit = await lease.proof(); await api.renameBranch({ workId: bundle.work.id, branchId: current.branchId, name: branchName.trim(), ...(edit ? { edit } : {}) }); await loadBundle(bundle.work.id) } catch (cause) { setError(String(cause)) } finally { setBusy(false) }
+    try { const edit = await lease.proof(); await api.renameBranch({ workId: bundle.work.id, branchId: current.branchId, name: branchName.trim(), expectedRevision: bundle.work.revision, ...(edit ? { edit } : {}) }); await loadBundle(bundle.work.id) } catch (cause) { setError(String(cause)) } finally { setBusy(false) }
   }
 
   const invalidateOrganize = () => {
