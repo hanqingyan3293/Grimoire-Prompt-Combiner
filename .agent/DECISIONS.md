@@ -967,3 +967,14 @@ create / rename / delete / purge / batch 都已有 `expectedRevision`，只有 *
 - **导航是事件而不是布局写入**：Inspector 的「在工作台打开」只 `dispatchEvent(new CustomEvent('novelai:open-work'))`；工作台面板自己监听并 `loadBundle(workId)`。好处是不需要 Inspector 知道面板 id/workspace id，也不会在面板没打开时**偷偷改用户布局**——事件无人接收就是无操作。
 - **Inspector 保留**：新块只是加一段列表，原有生成参数/标签/相似漫游都不动。
 - 新增 4 个 IPC 通道（references / detach / trashList / trashRestore）+ preload `novelai.images.*` + `global.d.ts` 类型；`detach` 与 `trashRestore` 都带 owner（租约），detach 还带 expectedRevision。
+
+### D-N3-03 共用图三选一弹窗（2026-11-28，N3 第 2 项 UI）
+
+- **三个选项对应三种真实后果**，文案里各写一句：
+  1. 「只从这个作品解除」——其它作品引用原样保留，**不可撤销**；
+  2. 「移入图库回收站」——解除全部引用并记账，**可还原**；
+  3. 「取消」——什么都不做。
+- **刻意不提供「删除文件」**：文件删除必须走 P1 的引用检查 + 托管路径校验。这个弹窗只解除关联，所以文案直接写明「不会删除图片文件」，避免用户以为自己在删图。
+- **失败不关窗**：`REVISION_CONFLICT` 之类的拒绝会留在弹窗里显示（测试覆盖），而不是关掉窗口让用户以为成功。
+- 入口在 Inspector 的「出现在 N 个作品」区块（共用图才有「管理引用」按钮旁边显示徽标），不改变原有删除链路的语义。
+- 新增 5 条 jsdom 测试：引用清单与版本号、明确「不删文件」、work 模式只传选定作品、gallery 模式不带 workId、失败留在弹窗。

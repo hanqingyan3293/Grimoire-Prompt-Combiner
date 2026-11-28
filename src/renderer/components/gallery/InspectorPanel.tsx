@@ -5,6 +5,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Clipboard, FolderOpen, Images, ScanSearch, Star, X } from 'lucide-react'
 import { Button, IconButton } from '../ui/Button'
+import { SharedImageDialog } from './SharedImageDialog'
 import { EmptyState, StatusBadge } from '../ui/Feedback'
 import { TagAutocomplete } from '../tags/TagAutocomplete'
 import { useTagsStore } from '../../stores/tags.store'
@@ -65,6 +66,7 @@ export function InspectorPanel({ item, className, onOpenSimilar }: { item: Galle
   const [similarTrail, setSimilarTrail] = useState<number[]>([])
   const [autoExplore, setAutoExplore] = useState(false)
   // N3 第 4 项：这张图出现在哪些作品的哪些版本（真实数据，点击可在工作台打开）。
+  const [sharedImageOpen, setSharedImageOpen] = useState(false)
   const [novelaiRefs, setNovelaiRefs] = useState<{ imageId: string; shared: boolean; works: Array<{ workId: string; workName: string; versions: Array<{ versionId: string; number: number; snapshot: string; createdAt: string }> }> } | null>(null)
 
   // 查询并记录归属图片 id（forId）：渲染时只显示属于当前图的结果，
@@ -299,6 +301,15 @@ export function InspectorPanel({ item, className, onOpenSimilar }: { item: Galle
           </section>
         ) : null}
 
+        {item && (
+          <SharedImageDialog
+            imageId={String(item.imageRefId)}
+            open={sharedImageOpen}
+            onClose={() => setSharedImageOpen(false)}
+            onDone={() => { void window.api.novelai.images.references(String(item.imageRefId)).then(setNovelaiRefs).catch(() => {}) }}
+          />
+        )}
+
         <section className="space-y-1.5 rounded border border-[var(--color-border)] p-2">
           <div className="flex items-center justify-between">
             <span className="font-medium text-[var(--color-text-primary)]">生成参数</span>
@@ -322,7 +333,10 @@ export function InspectorPanel({ item, className, onOpenSimilar }: { item: Galle
           <section className="space-y-1.5 rounded border border-[var(--color-border)] p-2">
             <div className="flex items-center justify-between">
               <span className="font-medium text-[var(--color-text-primary)]">出现在 {novelaiRefs.works.length} 个作品</span>
-              {novelaiRefs.shared && <span className="ui-badge text-[10px]">共用图</span>}
+              <div className="flex items-center gap-1">
+                {novelaiRefs.shared && <span className="ui-badge text-[10px]">共用图</span>}
+                <Button size="sm" variant="ghost" onClick={() => setSharedImageOpen(true)}>管理引用</Button>
+              </div>
             </div>
             <div className="space-y-1 text-[11px]">
               {novelaiRefs.works.map((work) => (
