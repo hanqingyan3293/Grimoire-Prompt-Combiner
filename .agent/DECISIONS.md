@@ -947,3 +947,16 @@ create / rename / delete / purge / batch 都已有 `expectedRevision`，只有 *
 - 保持可选是刻意的：内部调用（例如批量还原里对祖先链的还原）不需要重复校验；对外的 IPC 一律传值。
 - preload 签名从 `(versionId, edit?)` 改成 `(versionId, expectedRevision?, edit?)`，**总是发对象**——原来没有 revision 时发裸字符串，加了参数后如果不改就会把 revision 绑到 edit 上。
 - 新增 1 条测试：过期 revision 还原被拒且回收站状态不变；正确 revision 还原成功。
+
+### D-N3-01 共用图引用解除与图库回收站（2026-11-28，N3 第 1/2 项数据层）
+
+- **schema 44**：新增 `novelai_image_collection` / `novelai_image_collection_member`（图库集合，成员引用 `image_refs.id`，不复制文件）与 `novelai_image_trash_ledger`（图库回收站账本）。
+- **共用图的定义写进代码**：`isSharedImage()` = 被 ≥2 个版本引用，且（跨 ≥2 个作品 或 同作品内 ≥2 处）。判定集中在一处，UI 不再自己数。
+- **三选一落在 `detachImage({ scope })`**：
+  - `work`：只删指定作品下的关联，别的作品原样保留，**不写账本**；
+  - `gallery`：删全部关联并写账本（软删，可还原）；
+  - 取消 = 不调用（UI 层负责，不在这里造假动作）。
+- **只动关联不动文件**：真正的文件删除仍由 P1 的 `assertImageReferencesRemovable` + 托管路径校验把关。解除引用后图片才变得「可删」，这是把删除权交还给 P1 而不是绕过它。
+- **还原保真**：账本 `removed_links` 存 `(version_id, seed, variant, sort)` 快照，还原按原样重建——不是「再连一次」那种会丢 seed/variant 的做法。
+- **revision 语义**：`work` 模式校验并 bump 该作品；`gallery` 模式要求**所有**被引用的作品都可写（租约），并逐个 bump。并发时不会把别人刚加的图抹掉。
+- 新增 7 条测试：跨作品共用判定、work 模式不动别人、gallery 模式全解 + 账本 + 还原、过期 revision 拒绝、seed/variant/sort 还原保真、无引用时不写空账本、集合成员去重。

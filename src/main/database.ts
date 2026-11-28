@@ -28,7 +28,7 @@ import { dataRootPath } from './services/data-root.service'
 // v38: NovelAI asset library + asset_usage (which image used which asset).
 // v39: embedded browser history (browser_history). Empty on upgrade — nothing to infer.
 // v40: imported bookmarks (browser_bookmark). Deduplicated by URL.
-export const CURRENT_SCHEMA_VERSION = 43
+export const CURRENT_SCHEMA_VERSION = 44
 let nativeDb: DatabaseSync | null = null
 let db: LegacyDatabase | null = null
 let dbPath = ''
@@ -1393,6 +1393,37 @@ function migrateNovelaiPromptVersions(legacy: LegacyDatabase): void {
     CREATE INDEX IF NOT EXISTS idx_novelai_version_parent ON novelai_version(parent_id);
     CREATE INDEX IF NOT EXISTS idx_novelai_version_branch ON novelai_version(work_id, branch_id, number);
     CREATE INDEX IF NOT EXISTS idx_novelai_version_image_image ON novelai_version_image(image_id);
+
+    -- v44：图库集合（用户手动分组）与共用图回收站账本。
+    -- 集合成员引用 image_refs.id（canonical imageRefId），不复制文件。
+    CREATE TABLE IF NOT EXISTS novelai_image_collection (
+      id TEXT PRIMARY KEY NOT NULL,
+      work_id TEXT,
+      name TEXT NOT NULL,
+      sort INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS novelai_image_collection_member (
+      id TEXT PRIMARY KEY NOT NULL,
+      collection_id TEXT NOT NULL REFERENCES novelai_image_collection(id) ON DELETE CASCADE,
+      image_id TEXT NOT NULL,
+      sort INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL,
+      UNIQUE(collection_id, image_id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_novelai_image_member_image ON novelai_image_collection_member(image_id);
+    -- 图库回收站账本：removed_links 存被解除的关联快照，还原时按原样重建。
+    CREATE TABLE IF NOT EXISTS novelai_image_trash_ledger (
+      id TEXT PRIMARY KEY NOT NULL,
+      image_id TEXT NOT NULL,
+      scope TEXT NOT NULL,
+      work_id TEXT,
+      removed_links TEXT NOT NULL DEFAULT '[]',
+      reason TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL,
+      restored_at TEXT
+    );
+    CREATE INDEX IF NOT EXISTS idx_novelai_image_trash_image ON novelai_image_trash_ledger(image_id);
   `)
 }
 
