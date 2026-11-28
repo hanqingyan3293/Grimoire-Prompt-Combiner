@@ -12,7 +12,8 @@ vi.mock('electron', () => ({
 }))
 
 import { closeDatabase, initDatabase } from '../database'
-import { createNovelaiVersion, createNovelaiWork, getNovelaiVersion, getNovelaiWork, linkNovelaiVersionImage, listNovelaiVersionImages } from './novelai-version.service'
+import { createNovelaiVersion, createNovelaiWork, getNovelaiVersion, getNovelaiWork, linkNovelaiVersionImage, listNovelaiVersionImages, softDeleteNovelaiVersion } from './novelai-version.service'
+import { assertNovelaiImageRemovable } from './novelai-asset.service'
 import {
   addImageToCollection,
   createImageCollection,
@@ -106,6 +107,20 @@ describe('shared image references (N3)', () => {
   it('throws when nothing is referenced instead of writing an empty ledger row', () => {
     expect(() => detachImage({ imageId: 'img_unknown', scope: 'gallery' })).toThrow(/not referenced/)
     expect(listImageTrash()).toHaveLength(0)
+  })
+})
+
+describe('purge protection (N3 item 3)', () => {
+  it('a soft-deleted version still protects the image from permanent deletion', () => {
+    const created = createNovelaiWork({ name: '回收站引用', snapshot: 'a' })
+    const work = created.work
+    linkNovelaiVersionImage({ versionId: created.root.id, imageId: 'img_keep' })
+    // 先把版本软删：链接仍然存在，因此图片依然不可删
+    softDeleteNovelaiVersion({ workId: work.id, versionId: created.root.id, mode: 'single', expectedRevision: getNovelaiWork(work.id)!.revision })
+    expect(() => assertNovelaiImageRemovable('img_keep')).toThrow(/referenced/i)
+    // 解除引用后才允许删除
+    detachImage({ imageId: 'img_keep', scope: 'gallery' })
+    expect(() => assertNovelaiImageRemovable('img_keep')).not.toThrow()
   })
 })
 

@@ -250,3 +250,13 @@ export function listCollectionImages(collectionId: string): string[] {
   const rows = getDatabase().exec('SELECT image_id FROM novelai_image_collection_member WHERE collection_id=? ORDER BY sort ASC, created_at ASC', [collectionId])[0]?.values ?? []
   return rows.map((row) => String(row[0]))
 }
+
+/**
+ * 只删除账本行，不碰任何文件。
+ * 用在「已经从 P1 受保护路径永久删除成功」之后收尾——顺序不能反：
+ * 先让 P1 校验并通过删除，再来把回收站账本清掉。
+ */
+export function forgetImageTrashEntry(ledgerId: string): void {
+  getDatabase().run('DELETE FROM novelai_image_trash_ledger WHERE id=?', [ledgerId])
+  saveDatabase()
+}

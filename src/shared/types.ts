@@ -517,6 +517,7 @@ export const IPC_CHANNELS = {
   NOVELAI_IMAGE_DETACH: "novelai:image:detach",
   NOVELAI_IMAGE_TRASH_LIST: "novelai:image:trash:list",
   NOVELAI_IMAGE_TRASH_RESTORE: "novelai:image:trash:restore",
+  NOVELAI_IMAGE_TRASH_FORGET: "novelai:image:trash:forget",
   NOVELAI_BRANCH_RENAME: "novelai:branch:rename",
   NOVELAI_BRANCH_LIST: "novelai:branch:list",
   NOVELAI_WORK_BUNDLE: "novelai:work:bundle",

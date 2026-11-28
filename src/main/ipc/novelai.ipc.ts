@@ -38,7 +38,7 @@ import {
   softDeleteNovelaiVersion,
   setNovelaiBranchName,
 } from '../services/novelai-version.service'
-import { detachImage, isSharedImage, listImageReferences, listImageTrash, restoreImageFromTrash } from '../services/novelai-image.service'
+import { detachImage, forgetImageTrashEntry, isSharedImage, listImageReferences, listImageTrash, restoreImageFromTrash } from '../services/novelai-image.service'
 
 // NovelAI prompt workbench IPC (M6 UI). Thin on purpose: every rule (branching, empty versions,
 // revisions, recycle bin) lives in the service and is tested there; these handlers only marshal.
@@ -165,6 +165,12 @@ export function registerNovelaiIPC(): void {
       reason: typeof value.reason === 'string' ? value.reason : '',
       owner: editOwner(event, value),
     })
+  })
+  ipcMain.handle(IPC_CHANNELS.NOVELAI_IMAGE_TRASH_FORGET, (_event, input: unknown) => {
+    const value = record(input)
+    const ledgerId = typeof input === 'string' ? input : String(value.ledgerId ?? '')
+    forgetImageTrashEntry(ledgerId)
+    return true
   })
   ipcMain.handle(IPC_CHANNELS.NOVELAI_IMAGE_TRASH_LIST, () => listImageTrash())
   ipcMain.handle(IPC_CHANNELS.NOVELAI_IMAGE_TRASH_RESTORE, (event, input: unknown) => {

@@ -5,6 +5,7 @@ import React, { useEffect, useRef, useState } from 'react'
 import { ArrowDown, ArrowUp, CopyCheck, Save, ScanSearch, Search, Settings2 } from 'lucide-react'
 import { Button, IconButton } from '../ui/Button'
 import { Modal } from '../ui/Modal'
+import { ImageTrashDialog } from './ImageTrashDialog'
 import { StatusBadge } from '../ui/Feedback'
 import { useGalleryStore, toBackendQuery, type GalleryQueryState } from '../../stores/gallery.store'
 
@@ -30,6 +31,7 @@ export function GalleryToolbar({ className }: { className?: string }): React.Rea
   const saveCurrentSearch = useGalleryStore(state => state.saveCurrentSearch)
 
   const [draft, setDraft] = useState(search)
+  const [trashOpen, setTrashOpen] = useState(false)
   const [saveName, setSaveName] = useState('')
   const [notice, setNotice] = useState('')
   const [previewCount, setPreviewCount] = useState<number | null>(null)
@@ -296,6 +298,8 @@ export function GalleryToolbar({ className }: { className?: string }): React.Rea
       ) : null}
 
       {/* 删除确认：列出将删除与保留的 id，确认前不写任何数据 */}
+      <Button size="sm" variant="ghost" onClick={() => setTrashOpen(true)}>图库回收站</Button>
+      <ImageTrashDialog open={trashOpen} onClose={() => setTrashOpen(false)} />
       <Modal title="删除重复图片" open={duplicateConfirm !== null} onClose={() => setDuplicateConfirm(null)}>
         <div className="space-y-3 p-1 text-xs">
           <p>将删除 {duplicateConfirm ? duplicateConfirm.deleteIds.length : 0} 张重复图片（含托管文件与派生图，外链原文件不受影响）；保留 #{duplicateConfirm?.keepId ?? ''}。</p>

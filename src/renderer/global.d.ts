@@ -488,6 +488,7 @@ export interface GrimoireAPI {
       detach: (input: { imageId: string; scope: "work" | "gallery"; workId?: string; expectedRevision?: number; reason?: string }) => Promise<{ imageId: string; scope: "work" | "gallery"; detached: number; remaining: number; ledgerId: string | null }>
       trashList: () => Promise<Array<{ id: string; imageId: string; scope: "work" | "gallery"; workId: string | null; removed: number; reason: string; createdAt: string; restoredAt: string | null }>>
       trashRestore: (ledgerId: string) => Promise<{ restored: number }>
+      trashForget: (ledgerId: string) => Promise<boolean>
     },
     assets: {
       remove: (id: string, force?: boolean, expectedImageIds?: string[], options?: { edit?: import('../shared/novelai-edit-types').NovelaiEditProof; expectedRevision?: number }) => Promise<boolean>
