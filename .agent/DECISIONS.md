@@ -837,3 +837,13 @@
 - **每日备份用 `VACUUM INTO`**：`DatabaseSync.backup()` 不存在（实测），`VACUUM INTO` 只读句柄可跑且顺带压实。保留 7 份且总量 ≤200MB，先按数量淘汰再按总量。记账写 `settings['storage.backup.lastRun']`，当天已备过就跳过。
 - **触发时机是首帧之后**：备份要写 8MB 文件、清理要移动目录，都不该和首屏抢 IO。启动钩子挂在 `afterFirstPaint` 里，实测启动时自动完成「清理 6 份旧备份 + 建 1 份当日备份」。
 - **G12 空 catch 棘轮拦下了 6 处**：`fs.stat(...).catch(() => null)` 这类写法也算静默失败路径。改成 `statOrNull()` 统一记 debug，并把两处启动钩子的 `.catch(() => {})` 换成带 `logEvent` 的版本。**这条规则的价值是：以后没人能从日志里"看起来正常"地掩盖一个坏掉的备份任务。**
+
+### D-ROOT-01 数据根统一：三种模式 + 启动保护（2026-11-28，P4）
+
+- **三种模式**：`default`（现状，升级不搬任何东西）/ `portable`（exe 旁 `portable` 文件 → `<exeDir>/data`）/ `custom`（`boot.json.dataRoot`）。`boot.json` 放 exe 旁而不是 userData 里——userData 的位置正是它要决定的东西，不能自引用。
+- **`app.setPath('userData')` 只能在 ready 之前**：Chromium 一旦初始化就改不动了。所以 `applyDataRoot()` 在 `index.ts` 模块顶层（`applyBootConfig` 之前）调用。非 default 模式下 userData 指向 `<root>/profiles`。
+- **业务数据不能跟着 userData 走**：18 处 `app.getPath('userData')` 全部改道 `dataRootPath(...)`（数据库 / media / models / logs / agent-runtime-* / 备份 / trash / 传输）。只留 3 处仍用 userData：Chromium 缓存（本就该在 profiles 里）、Cherry 兼容层上报路径、启动时的默认位置反推。
+- **启动保护必须在解析阶段，不能在 `initDatabase` 之后**：第一版把 guard 放在 `initDatabase` 前面但**在 `applyDataRoot` 之后**，结果已经按 custom 根打开了空库，这次会话就只能看到空数据（实测确认）。改成 `shouldFallbackToDefault()` 在 `applyDataRoot()` 内部判定：非 default 模式 + 目标根没有 `grimoire.db` + 默认位置有 → 回退默认并作废配置。三条缺一不可，否则「全新安装」会被误判成「迁移失败」。
+- **迁移是复制不是移动**：`switchDataRoot()` 用 `VACUUM INTO` 生成一致快照、递归复制 media/models/logs/backups，写 `boot.json`，**源目录原样保留**。删数据应该是用户确认后另行操作。
+- **缓存按 (exeDir, userData) 失效**：最初 `resolved` 只记一次，导致测试在同一进程换临时目录后仍指向旧路径，5 个既有用例连环失败（`settings.key` UNIQUE、`agent_session_read_model` 不存在）。改成 key 变化即重解析。
+- **实测**：`boot.json` 指向临时目录 → 重启后 `mode=custom`、库在 `<temp>/grimoire.db`、`profiles/` 与日志同根；删掉该库再重启 → `mode=default`、`boot.json` 被作废、日志出现 `[data-root] 自定义数据根缺少数据库，已回退到默认位置`。

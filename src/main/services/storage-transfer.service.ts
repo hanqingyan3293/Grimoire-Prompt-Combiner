@@ -8,6 +8,7 @@
 // 每个文件都记 sha256，导入前逐个核对——半个包把库换掉是最难挽回的事故。
 
 import { app } from 'electron'
+import { dataRootPath, getDataRoot } from './data-root.service'
 import crypto from 'crypto'
 import fs from 'fs'
 import fsp from 'fs/promises'
@@ -153,7 +154,7 @@ export async function exportFullBackup(targetPath: string, options: ExportOption
     const zipEntries: ZipEntry[] = [{ name: 'db/grimoire.db', filePath: snapshotPath }]
 
     if (options.includeMedia) {
-      const mediaDir = path.join(app.getPath('userData'), 'media')
+      const mediaDir = dataRootPath('media')
       if (fs.existsSync(mediaDir)) {
         onProgress?.({ phase: 'compressing', message: '正在收集媒体文件' })
         const walk = async (dir: string): Promise<void> => {
@@ -223,7 +224,7 @@ export async function exportDiagnostics(targetPath: string, onProgress?: Progres
     rowsByTable,
   }
 
-  const logPath = path.join(app.getPath('userData'), 'grimoire.log.jsonl')
+  const logPath = dataRootPath('grimoire.log.jsonl')
   const entries: ZipEntry[] = []
   if (fs.existsSync(logPath)) {
     // 只带最后 2MB：诊断看的是最近一次启动，完整日志可能几百 MB。

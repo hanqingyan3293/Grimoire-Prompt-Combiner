@@ -5,6 +5,7 @@ import { app } from 'electron'
 import type { AgentWorkspace, AgentWorkspaceOrder, CreateAgentWorkspace, FindOrCreateAgentWorkspaceResult, UpdateAgentWorkspace } from '../../shared/agent-workspace-types'
 import { getDatabase, saveDatabase } from '../database'
 import { evenlySpacedKeys, hasRoomBetween, orderKeyBetween } from './resource-order'
+import { dataRootPath, getDataRoot } from './data-root.service'
 
 /** ADAPTER + PARTIAL_EXTRACTION, Cherry (AGPL-3.0):
  * main/data/services/AgentWorkspaceService.ts + db/schemas/agentWorkspace.ts.
@@ -67,7 +68,7 @@ function directory(value: string): string {
     return fail('DIRECTORY_UNAVAILABLE')
   }
 }
-function managedRoot(): string { return absolute(app.getPath('userData')) }
+function managedRoot(): string { return absolute(dataRootPath()) }
 function project(row: unknown[]): AgentWorkspace {
   if (row[3] !== 'user' && row[3] !== 'system') fail('CORRUPT_ROW')
   return { id: String(row[0]), name: String(row[1]), path: String(row[2]), type: row[3], orderKey: String(row[4]), createdAt: String(row[5]), updatedAt: String(row[6]) }

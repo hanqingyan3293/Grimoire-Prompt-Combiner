@@ -26,6 +26,7 @@ async function statOrNull(target: string, label: string): Promise<import("fs").S
 }
 
 import { sizeOfMatchingFiles, sizeOfPath, sizeOfPaths } from './storage-size.service'
+import { dataRootPath, getDataRoot } from './data-root.service'
 
 const TRASH_DIR_NAME = 'trash'
 const TRASH_TTL_MS = 24 * 60 * 60 * 1000
@@ -54,7 +55,7 @@ export interface CleanupCandidate {
 }
 
 function trashRoot(): string {
-  return path.join(app.getPath('userData'), TRASH_DIR_NAME)
+  return dataRootPath(TRASH_DIR_NAME)
 }
 
 function stamp(): string {
@@ -63,7 +64,7 @@ function stamp(): string {
 
 /** 迁移前备份：按 mtime 保留最新 N 份，其余进清理清单。 */
 export async function planMigrationBackupCleanup(): Promise<CleanupCandidate | null> {
-  const userData = app.getPath('userData')
+  const userData = dataRootPath()
   let names: string[] = []
   try {
     names = (await fs.readdir(userData)).filter((name) => name.startsWith('grimoire.db.pre-migration-') && name.endsWith('.bak'))

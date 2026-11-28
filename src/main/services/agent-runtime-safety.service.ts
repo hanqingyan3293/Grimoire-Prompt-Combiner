@@ -2,6 +2,7 @@ import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { app } from 'electron'
+import { dataRootPath, getDataRoot } from './data-root.service'
 
 /** Safe fallbacks are private work dirs, never the executable/vendor directory. */
 export function runtimeWorkingDirectory(owner: string, requested?: string): string {
@@ -12,7 +13,7 @@ export function runtimeWorkingDirectory(owner: string, requested?: string): stri
     return canonical
   }
   const key = crypto.createHash('sha256').update(owner).digest('hex')
-  const directory = path.join(app.getPath('userData'), 'agent-runtime-workspaces', key)
+  const directory = dataRootPath('agent-runtime-workspaces', key)
   fs.mkdirSync(directory, { recursive: true })
   return fs.realpathSync(directory)
 }

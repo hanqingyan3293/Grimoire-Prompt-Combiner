@@ -5,6 +5,7 @@ import path from 'path'
 import { app } from 'electron'
 import { getDatabase, saveDatabase } from '../database'
 import { createDiagnosticEvent, redactSensitiveText, type DiagnosticEvent, type DiagnosticLevel } from './diagnostics.core'
+import { dataRootPath, getDataRoot } from './data-root.service'
 
 const LOG_FILE_NAME = 'grimoire.log.jsonl'
 const MAX_LOG_BYTES = 5 * 1024 * 1024
@@ -20,7 +21,7 @@ export function getActiveLogPath(): string {
 
 function getLogPath(): string {
   const configuredDirectory = process.env.GRIMOIRE_LOG_DIR
-  const directory = configuredDirectory || (app.isReady() ? app.getPath('userData') : path.join(os.tmpdir(), 'grimoire-logs'))
+  const directory = configuredDirectory || (app.isReady() ? dataRootPath() : path.join(os.tmpdir(), 'grimoire-logs'))
   fs.mkdirSync(directory, { recursive: true })
   return path.join(directory, LOG_FILE_NAME)
 }

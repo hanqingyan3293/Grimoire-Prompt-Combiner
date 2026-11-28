@@ -5,6 +5,7 @@ import path from 'path'
 import fs from 'fs'
 import { app } from 'electron'
 import { createLegacyDatabase, type LegacyDatabase } from './services/sqlite.compat'
+import { dataRootPath } from './services/data-root.service'
 
 // v31 makes `ai_attachments.session_id` nullable so a LIBRARY file (no session) is
 // storable without a fake session; v30 adds perceptual hashes for similarity +
@@ -1463,7 +1464,7 @@ function resolveDatabasePath(): string {
     if (!fs.existsSync(pDir)) fs.mkdirSync(pDir, { recursive: true })
     return path.join(pDir, 'grimoire.db')
   }
-  return path.join(app.getPath('userData'), 'grimoire.db')
+  return dataRootPath('grimoire.db')
 }
 
 export function probeSchemaVersion(filePath: string): number | null {

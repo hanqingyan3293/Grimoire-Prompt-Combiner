@@ -9,6 +9,7 @@
 //  * dbstat / index_list 失败时降级为 null 并把 approximate 置 true，不让整个面板变红。
 
 import { app } from 'electron'
+import { dataRootPath, getDataRoot } from './data-root.service'
 import fs from 'fs/promises'
 import path from 'path'
 import { getDatabase } from '../database'
@@ -51,7 +52,7 @@ function packageDataRoot(): string {
 }
 
 function userDataRoot(): string {
-  return app.getPath('userData')
+  return getDataRoot().root
 }
 
 /** 采集数据库侧（表字节、行数、未映射表）。失败时降级而不是抛错。 */

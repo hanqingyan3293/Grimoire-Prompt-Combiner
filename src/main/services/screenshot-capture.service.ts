@@ -2,6 +2,7 @@ import { app, clipboard, desktopCapturer, nativeImage } from 'electron'
 import path from 'node:path'
 
 import { listCaptureSources, saveCapturedPng } from './screenshot.service'
+import { dataRootPath, getDataRoot } from './data-root.service'
 
 // Real screen capture (M3).
 //
@@ -10,7 +11,7 @@ import { listCaptureSources, saveCapturedPng } from './screenshot.service'
 export interface CaptureOutcome { readonly filePath: string; readonly bytes: number; readonly width: number; readonly height: number; readonly sourceName: string }
 
 export function screenshotDirectory(): string {
-  return path.join(app.getPath('userData'), 'media', 'screenshots')
+  return dataRootPath('media', 'screenshots')
 }
 
 export async function capturePrimaryScreen(options?: { directory?: string; copyToClipboard?: boolean }): Promise<CaptureOutcome> {

@@ -9,6 +9,7 @@ import crypto from 'crypto'
 import fs from 'fs'
 import path from 'path'
 import { logEvent } from './logger.service'
+import { dataRootPath, getDataRoot } from './data-root.service'
 
 interface WorkerReadyMessage {
   ready: boolean
@@ -88,7 +89,7 @@ function bundledWorkerDirectory(): string {
 }
 
 export function resolveClipModelDirectory(): string {
-  return process.env.MDS_CLIP_MODEL_DIR || configuredModelDirectory || path.join(app.getPath('userData'), 'models', 'clip')
+  return process.env.MDS_CLIP_MODEL_DIR || configuredModelDirectory || dataRootPath('models', 'clip')
 }
 
 let configuredModelDirectory = ''

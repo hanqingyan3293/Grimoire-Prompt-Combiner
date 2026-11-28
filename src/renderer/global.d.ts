@@ -445,6 +445,11 @@ export interface GrimoireAPI {
     metrics: () => Promise<BootMetrics>
   }
   storage: {
+    dataRootInfo: () => Promise<{ mode: "default" | "portable" | "custom"; root: string; profileDir: string; bootFile: string; portableMarker: string; defaultRoot: string; boot: { dataRoot?: string } | null; portableAvailable: boolean }>
+    dataRootSwitch: () => Promise<{ root: string; copiedFiles: number; copiedBytes: number; skipped: string[]; restartRequired: true } | null>
+    dataRootReset: () => Promise<{ restartRequired: boolean }>
+    dataRootPortable: (enabled: boolean) => Promise<{ restartRequired: boolean }>
+    dataRootExeDir: () => Promise<string>
     cleanupPlan: () => Promise<Array<{ id: string; label: string; paths: string[]; bytes: number; files: number; reason: string; kind: "file" | "directory"; requiresRestart?: boolean }>>
     cleanupApply: (ids: string[]) => Promise<{ moved: number }>
     trashList: () => Promise<Array<{ id: string; label: string; originalPath: string; bytes: number; reason: string; createdAt: string; kind: "file" | "directory" }>>

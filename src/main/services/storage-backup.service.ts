@@ -11,6 +11,7 @@ import fs from 'fs/promises'
 import path from 'path'
 import { getDatabase, importDatabase } from '../database'
 import { logEvent } from './logger.service'
+import { dataRootPath, getDataRoot } from './data-root.service'
 
 /** stat 失败（不存在/权限）返回 null，但留一条 debug —— 空 catch 会被 G12 拦下。 */
 async function statOrNull(target: string, label: string): Promise<import("fs").Stats | null> {
@@ -35,7 +36,7 @@ export interface BackupRecord {
 }
 
 function backupDir(): string {
-  return path.join(app.getPath('userData'), BACKUP_DIR_NAME)
+  return dataRootPath(BACKUP_DIR_NAME)
 }
 
 function today(): string {

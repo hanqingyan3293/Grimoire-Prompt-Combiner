@@ -10,6 +10,7 @@ import { runtimeWorkingDirectory, runtimeProcessEnvironment } from './agent-runt
 import type { AiRuntimeKind } from "../../shared/ai-types"
 import type { RuntimeSelectionContract } from '../../shared/runtime-contract'
 import { readRuntimeFeatureFlags } from '../ai/runtime/features'
+import { dataRootPath, getDataRoot } from './data-root.service'
 
 export type AgentRuntimeDriver = 'provider-adapter' | 'pi-rpc' | 'pi-sdk' | 'opencode-unprepared' | 'codex-cli'
 
@@ -138,7 +139,7 @@ export function resolveAgentRuntimeCommand(kind: AiRuntimeKind) {
  * namespace. Callers must still persist the mapping before claiming recovery.
  */
 export function agentRuntimeSessionDirectory(kind: 'pi' | 'opencode'): string {
-  const root = path.join(app.getPath('userData'), 'agent-runtime-sessions', kind)
+  const root = dataRootPath('agent-runtime-sessions', kind)
   fs.mkdirSync(root, { recursive: true })
   return root
 }

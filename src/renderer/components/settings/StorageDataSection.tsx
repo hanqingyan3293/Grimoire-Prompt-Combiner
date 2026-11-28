@@ -15,6 +15,7 @@ import { Button, IconButton } from '../ui/Button'
 import { StorageEntryCard } from './StorageEntryCard'
 import { StorageTransferActions } from './StorageTransferActions'
 import { StorageMaintenanceSection } from './StorageMaintenanceSection'
+import { StorageDataRootSection } from './StorageDataRootSection'
 import { formatStorageBytes, type StorageDomain, type StorageEntry, type StorageInventory } from '../../../shared/storage-types'
 import type { BootMetrics } from '../../../main/services/boot-metrics.service'
 
@@ -303,6 +304,7 @@ export function StorageDataSection() {
         )
       })}
 
+      <StorageDataRootSection onChanged={() => void load('refresh')} />
       <StorageMaintenanceSection onChanged={() => void load('refresh')} />
 
       <p className="text-[10px] leading-4 text-[var(--color-text-secondary)]">

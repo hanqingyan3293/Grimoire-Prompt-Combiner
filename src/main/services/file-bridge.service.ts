@@ -3,6 +3,7 @@ import os from 'os'
 import path from 'path'
 import { app, dialog, shell, type BrowserWindow, type SaveDialogOptions } from 'electron'
 import { resolveUserPath } from './cherry-path.service'
+import { dataRootPath, getDataRoot } from './data-root.service'
 
 /**
  * File bridge for the Cherry compat composer.
@@ -191,7 +192,7 @@ function existingRealPath(target: string): string {
  * did not, so an export could overwrite files inside the app's own data directory.
  */
 export function assertNotManagedTarget(filePath: string): void {
-  const root = path.resolve(app.getPath('userData'))
+  const root = path.resolve(dataRootPath())
   const target = path.resolve(filePath)
   for (const [base, candidate] of [[root, target], [existingRealPath(root), existingRealPath(target)]]) {
     const relative = path.relative(base, candidate)

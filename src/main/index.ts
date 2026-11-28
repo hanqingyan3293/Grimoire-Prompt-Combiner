@@ -11,6 +11,8 @@ import { registerSettingsIPC } from "./ipc/settings.ipc"
 import { registerStorageIPC } from "./ipc/storage.ipc"
 import { registerStorageTransferIPC } from "./ipc/storage-transfer.ipc"
 import { registerStorageMaintenanceIPC } from "./ipc/storage-maintenance.ipc"
+import { registerDataRootIPC } from "./ipc/data-root.ipc"
+import { applyDataRoot, getDataRoot } from './services/data-root.service'
 import { registerSystemFontsIPC } from "./ipc/system.ipc"
 import { registerBootIPC } from "./ipc/boot.ipc"
 import { markBootPhase, getBootMetrics, afterFirstPaint } from './services/boot-metrics.service'
@@ -616,6 +618,7 @@ async function registerAllIPC(): Promise<void> {
   registerStorageIPC()
   registerStorageTransferIPC()
   registerStorageMaintenanceIPC()
+  registerDataRootIPC()
   registerSystemFontsIPC()
   registerBootIPC()
   registerSelectionAssistantIPC()
@@ -809,13 +812,24 @@ let shutdownComplete = false
     mainWindow.focus()
   })
 
+// 数据根必须在 ready 之前定下来：Chromium 的 userData 一旦初始化就无法再改。
+// 这一步同时决定 `app.getPath('userData')` 指向 `<root>/profiles`（便携/自定义模式）。
+const dataRootState = applyDataRoot()
+
 // Must run before `whenReady`: Electron ignores the GPU switch afterwards.
-const bootConfig = applyBootConfig({ databasePath: defaultDatabasePathFor(app.getPath('userData')), apply: () => app.disableHardwareAcceleration() })
+const bootConfig = applyBootConfig({ databasePath: defaultDatabasePathFor(dataRootState.root), apply: () => app.disableHardwareAcceleration() })
 
 app.whenReady().then(async () => {
   try {
     logEvent('info', 'application', 'Application startup', { context: JSON.stringify(bootConfig) })
     markBootPhase('app-ready')
+    // 自定义/便携根里没有库但默认位置有 → 上次迁移没搬完，回退默认，避免用户看到空库。
+    try {
+      const { guardDataRootAtStartup } = await import('./services/data-root-migration.service')
+      guardDataRootAtStartup()
+    } catch (error) {
+      logEvent('warn', 'storage', 'Data root guard skipped', { context: error instanceof Error ? error.message : String(error), errorCode: 'DATA_ROOT_GUARD_FAILED', retryable: true })
+    }
     await initDatabase()
     markBootPhase('db-ready')
     await registerAllIPC()
