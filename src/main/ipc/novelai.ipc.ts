@@ -31,12 +31,14 @@ import {
   listNovelaiWorks,
   purgeNovelaiVersion,
   purgeNovelaiVersions,
+  getNovelaiVersion,
   restoreNovelaiVersion,
   restoreNovelaiVersions,
   softDeleteNovelaiVersions,
   softDeleteNovelaiVersion,
   setNovelaiBranchName,
 } from '../services/novelai-version.service'
+import { detachImage, isSharedImage, listImageReferences, listImageTrash, restoreImageFromTrash } from '../services/novelai-image.service'
 
 // NovelAI prompt workbench IPC (M6 UI). Thin on purpose: every rule (branching, empty versions,
 // revisions, recycle bin) lives in the service and is tested there; these handlers only marshal.
@@ -138,6 +140,39 @@ export function registerNovelaiIPC(): void {
   })
   ipcMain.handle(IPC_CHANNELS.NOVELAI_VERSION_RESTORE_MANY, (event, input: unknown) => { const value = record(input); const ids = Array.isArray(input) ? input : value.versionIds; return restoreNovelaiVersions(Array.isArray(ids) ? ids.filter((item): item is string => typeof item === 'string') : [], editOwner(event, value)) })
   ipcMain.handle(IPC_CHANNELS.NOVELAI_BRANCH_LIST, (_event, workId: unknown) => listNovelaiBranches(String(workId ?? '')))
+  ipcMain.handle(IPC_CHANNELS.NOVELAI_IMAGE_REFERENCES, (_event, input: unknown) => {
+    const value = record(input)
+    const imageId = typeof input === 'string' ? input : String(value.imageId ?? '')
+    // 按作品分组返回：UI 要的是「这张图出现在哪些作品的哪些版本」，而不是一长串平行数组。
+    const references = listImageReferences(imageId)
+    const grouped = new Map<string, { workId: string; workName: string; versions: Array<{ versionId: string; number: number; snapshot: string; createdAt: string }> }>()
+    for (const reference of references) {
+      const version = getNovelaiVersion(reference.versionId)
+      if (!version) continue
+      const bucket = grouped.get(reference.workId) ?? { workId: reference.workId, workName: reference.workName, versions: [] }
+      bucket.versions.push({ versionId: version.id, number: version.number, snapshot: version.snapshot, createdAt: version.createdAt })
+      grouped.set(reference.workId, bucket)
+    }
+    return { imageId, shared: isSharedImage(imageId), works: [...grouped.values()] }
+  })
+  ipcMain.handle(IPC_CHANNELS.NOVELAI_IMAGE_DETACH, (event, input: unknown) => {
+    const value = record(input)
+    return detachImage({
+      imageId: String(value.imageId ?? ''),
+      scope: value.scope === 'gallery' ? 'gallery' : 'work',
+      workId: typeof value.workId === 'string' ? value.workId : undefined,
+      expectedRevision: typeof value.expectedRevision === 'number' ? value.expectedRevision : undefined,
+      reason: typeof value.reason === 'string' ? value.reason : '',
+      owner: editOwner(event, value),
+    })
+  })
+  ipcMain.handle(IPC_CHANNELS.NOVELAI_IMAGE_TRASH_LIST, () => listImageTrash())
+  ipcMain.handle(IPC_CHANNELS.NOVELAI_IMAGE_TRASH_RESTORE, (event, input: unknown) => {
+    const value = record(input)
+    const ledgerId = typeof input === 'string' ? input : String(value.ledgerId ?? '')
+    return restoreImageFromTrash(ledgerId, editOwner(event, value))
+  })
+
   ipcMain.handle(IPC_CHANNELS.NOVELAI_BRANCH_RENAME, (event, input: unknown) => {
     const value = record(input)
     setNovelaiBranchName({

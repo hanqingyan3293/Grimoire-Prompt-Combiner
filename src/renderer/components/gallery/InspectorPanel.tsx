@@ -64,9 +64,20 @@ export function InspectorPanel({ item, className, onOpenSimilar }: { item: Galle
   // 相似漫游历史（Hydrus 式连续探索）：记录走过的图片 id，可后退。
   const [similarTrail, setSimilarTrail] = useState<number[]>([])
   const [autoExplore, setAutoExplore] = useState(false)
+  // N3 第 4 项：这张图出现在哪些作品的哪些版本（真实数据，点击可在工作台打开）。
+  const [novelaiRefs, setNovelaiRefs] = useState<{ imageId: string; shared: boolean; works: Array<{ workId: string; workName: string; versions: Array<{ versionId: string; number: number; snapshot: string; createdAt: string }> }> } | null>(null)
 
   // 查询并记录归属图片 id（forId）：渲染时只显示属于当前图的结果，
   // 避免「点了别的卡还显示上一张的相似图」，也不依赖 effect 清理的时序。
+  useEffect(() => {
+    if (!item) { setNovelaiRefs(null); return }
+    let disposed = false
+    void window.api.novelai.images.references(String(item.imageRefId))
+      .then((result) => { if (!disposed) setNovelaiRefs(result) })
+      .catch(() => { if (!disposed) setNovelaiRefs(null) })
+    return () => { disposed = true }
+  }, [item?.imageRefId])
+
   const querySimilarFor = async (imageRefId: number) => {
     setSimilar({ forId: imageRefId, loading: true, method: 'hash', items: [] })
     try {
@@ -306,6 +317,33 @@ export function InspectorPanel({ item, className, onOpenSimilar }: { item: Galle
             <div className="text-[10px] text-[var(--color-text-secondary)]">无生成元数据；对 A1111/NovelAI/ComfyUI 导出的图片可尝试解析内嵌参数。</div>
           )}
         </section>
+
+        {novelaiRefs && novelaiRefs.works.length > 0 && (
+          <section className="space-y-1.5 rounded border border-[var(--color-border)] p-2">
+            <div className="flex items-center justify-between">
+              <span className="font-medium text-[var(--color-text-primary)]">出现在 {novelaiRefs.works.length} 个作品</span>
+              {novelaiRefs.shared && <span className="ui-badge text-[10px]">共用图</span>}
+            </div>
+            <div className="space-y-1 text-[11px]">
+              {novelaiRefs.works.map((work) => (
+                <div key={work.workId} className="space-y-0.5">
+                  <div className="flex items-center gap-2">
+                    <span className="min-w-0 flex-1 truncate text-[var(--color-text-primary)]" title={work.workName}>{work.workName}</span>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => window.dispatchEvent(new CustomEvent('novelai:open-work', { detail: { workId: work.workId } }))}
+                    >在工作台打开</Button>
+                  </div>
+                  <div className="text-[10px] text-[var(--color-text-secondary)]">
+                    版本 {work.versions.map((version) => 'r' + version.number).join('、')}
+                  </div>
+                </div>
+              ))}
+            </div>
+            <div className="text-[10px] text-[var(--color-text-secondary)]">点「在工作台打开」会切到该作品；若工作台面板未打开则无反应。</div>
+          </section>
+        )}
 
         <section className="space-y-1.5 rounded border border-[var(--color-border)] p-2">
           <span className="font-medium text-[var(--color-text-primary)]">标签（{presentTagIds.size}）</span>

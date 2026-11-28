@@ -960,3 +960,10 @@ create / rename / delete / purge / batch 都已有 `expectedRevision`，只有 *
 - **还原保真**：账本 `removed_links` 存 `(version_id, seed, variant, sort)` 快照，还原按原样重建——不是「再连一次」那种会丢 seed/variant 的做法。
 - **revision 语义**：`work` 模式校验并 bump 该作品；`gallery` 模式要求**所有**被引用的作品都可写（租约），并逐个 bump。并发时不会把别人刚加的图抹掉。
 - 新增 7 条测试：跨作品共用判定、work 模式不动别人、gallery 模式全解 + 账本 + 还原、过期 revision 拒绝、seed/variant/sort 还原保真、无引用时不写空账本、集合成员去重。
+
+### D-N3-02 图 → 作品/版本导航接线（2026-11-28，N3 第 4 项）
+
+- **一次 IPC 拿分组结果**：`novelai:image:references` 直接返回 `{ imageId, shared, works: [{ workId, workName, versions[] }] }`，UI 不再自己做平行数组的拼装。分组在服务端完成，顺带把 `shared` 判定一起带出来。
+- **导航是事件而不是布局写入**：Inspector 的「在工作台打开」只 `dispatchEvent(new CustomEvent('novelai:open-work'))`；工作台面板自己监听并 `loadBundle(workId)`。好处是不需要 Inspector 知道面板 id/workspace id，也不会在面板没打开时**偷偷改用户布局**——事件无人接收就是无操作。
+- **Inspector 保留**：新块只是加一段列表，原有生成参数/标签/相似漫游都不动。
+- 新增 4 个 IPC 通道（references / detach / trashList / trashRestore）+ preload `novelai.images.*` + `global.d.ts` 类型；`detach` 与 `trashRestore` 都带 owner（租约），detach 还带 expectedRevision。

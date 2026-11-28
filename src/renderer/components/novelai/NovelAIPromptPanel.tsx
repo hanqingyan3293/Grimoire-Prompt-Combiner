@@ -193,6 +193,17 @@ export function NovelAIPromptPanel() {
   const dirty = !!current && draft !== current.snapshot
   const canSave = !!current && dirty && draft.trim().length > 0
 
+  // 图库 Inspector 的「在工作台打开」：监听跨面板事件并切到该作品。
+  // 面板没打开时事件无人接收，这是预期行为（不静默改布局）。
+  useEffect(() => {
+    const handler = (event: Event) => {
+      const detail = (event as CustomEvent<{ workId?: string }>).detail
+      if (detail?.workId) void loadBundleRef.current?.(detail.workId)
+    }
+    window.addEventListener('novelai:open-work', handler)
+    return () => window.removeEventListener('novelai:open-work', handler)
+  }, [])
+
   // 自动检查点：用 ref 保存「最新可判定状态」，避免计时器闭包里拿到过期值。
   const checkpointTimer = useRef<number | null>(null)
   const autoState = useRef({ document, draft, head: current, readOnly, busy: false, leaseReady: false })

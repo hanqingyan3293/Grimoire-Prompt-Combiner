@@ -483,6 +483,12 @@ export interface GrimoireAPI {
     importFriendPrompts: (token: string, fingerprint: string) => Promise<{ addedCount: number; total: number; duplicates: Array<unknown>; skipped: number; warnings: string[] }>
   }
   novelai: {
+    images: {
+      references: (imageId: string) => Promise<{ imageId: string; shared: boolean; works: Array<{ workId: string; workName: string; versions: Array<{ versionId: string; number: number; snapshot: string; createdAt: string }> }> }>
+      detach: (input: { imageId: string; scope: "work" | "gallery"; workId?: string; expectedRevision?: number; reason?: string }) => Promise<{ imageId: string; scope: "work" | "gallery"; detached: number; remaining: number; ledgerId: string | null }>
+      trashList: () => Promise<Array<{ id: string; imageId: string; scope: "work" | "gallery"; workId: string | null; removed: number; reason: string; createdAt: string; restoredAt: string | null }>>
+      trashRestore: (ledgerId: string) => Promise<{ restored: number }>
+    },
     assets: {
       remove: (id: string, force?: boolean, expectedImageIds?: string[], options?: { edit?: import('../shared/novelai-edit-types').NovelaiEditProof; expectedRevision?: number }) => Promise<boolean>
     }
