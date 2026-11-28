@@ -1,7 +1,7 @@
 import crypto from 'node:crypto'
 
 import { getDatabase, saveDatabase } from '../database'
-import { validateNovelaiDocument, type NovelaiDocument } from '../../shared/novelai-document'
+import { novelaiDocumentSignature, validateNovelaiDocument, type NovelaiDocument } from '../../shared/novelai-document'
 import { novelaiEditSessions, type NovelaiEditOwner } from './novelai-edit-session.service'
 
 // NovelAI prompt work/version repository (M6.2). Shape follows the reference tool's model, code
@@ -185,7 +185,11 @@ export function createNovelaiVersion(input: NewVersionInput): { version: Novelai
   if (parent.workId !== work.id) throw new NovelaiVersionError('CROSS_WORK_PARENT', 'parent version belongs to another work')
   if (parent.deletedAt) throw new NovelaiVersionError('VERSION_NOT_FOUND', 'parent version is in the recycle bin')
   const snapshot = text(input.snapshot, 'snapshot')
-  if (snapshot === parent.snapshot) return { version: parent, branched: false, unchanged: true }
+  // N2 第 3/4 项：raw 与 document **全同**才算没变化。只改负向/角色/参数也必须产版，
+  // 否则这些编辑会被静默丢弃（旧实现只比 snapshot）。
+  const nextDocument = input.document ?? null
+  const documentChanged = novelaiDocumentSignature(nextDocument) !== novelaiDocumentSignature(parent.document ?? null)
+  if (snapshot === parent.snapshot && !documentChanged) return { version: parent, branched: false, unchanged: true }
   const db = getDatabase()
   const nextNumber = Number(db.exec('SELECT coalesce(max(number),0)+1 FROM novelai_version WHERE work_id=?', [work.id])[0].values[0][0])
   const branched = childCount(parent.id) > 0
@@ -194,7 +198,7 @@ export function createNovelaiVersion(input: NewVersionInput): { version: Novelai
   const branchNumber = branched ? parent.branchNumber + 1 : parent.branchNumber
   db.exec('BEGIN IMMEDIATE')
   try {
-    const version = insertVersion({ workId: work.id, parentId: parent.id, number: nextNumber, branchId, branchNumber, snapshot, document: input.document ?? null, source: input.source === 'agent' ? 'agent' : 'user', operation: text(input.operation ?? '', 'operation', 200), versionId })
+    const version = insertVersion({ workId: work.id, parentId: parent.id, number: nextNumber, branchId, branchNumber, snapshot, document: nextDocument, source: input.source === 'agent' ? 'agent' : 'user', operation: text(input.operation ?? '', 'operation', 200), versionId })
     db.run('UPDATE novelai_work SET last_version_id=?, last_used_at=?, revision=revision+1 WHERE id=?', [version.id, now(), work.id])
     db.exec('COMMIT')
     saveDatabase()

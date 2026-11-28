@@ -8,7 +8,9 @@
 //  * 只比当前分支头：head 是基准，只要 snapshot 或 document 与 head 不同就算有变化。
 //  * 任一前置条件不满足（只读/忙/无租约/草稿为空）就静默跳过——自动行为不该弹错。
 
-import type { NovelaiDocument } from '../../../shared/novelai-document'
+import { novelaiDocumentSignature as documentSignature, type NovelaiDocument } from '../../../shared/novelai-document'
+
+export { documentSignature }
 
 export const AUTO_CHECKPOINT_DELAY_MS = 800
 
@@ -25,21 +27,6 @@ export interface AutoCheckpointInput {
 }
 
 export type AutoCheckpointDecision = { readonly create: true; readonly reason: 'content-changed' } | { readonly create: false; readonly reason: string }
-
-/** 归一化后比较：字段顺序无关、undefined 与缺省等价。 */
-export function documentSignature(document: NovelaiDocument | null): string {
-  if (!document) return 'null'
-  const normalized = {
-    primary: document.primary ?? '',
-    negative: document.negative ?? '',
-    characters: (document.characters ?? []).map((character) => ({ id: character.id, name: character.name, positive: character.positive ?? '', negative: character.negative ?? '' })),
-    randomPools: (document.randomPools ?? []).map((pool) => ({ id: pool.id, name: pool.name, options: [...(pool.options ?? [])] })),
-    quality: { enabled: Boolean(document.quality?.enabled), tokens: [...(document.quality?.tokens ?? [])] },
-    generation: Object.fromEntries(Object.entries(document.generation ?? {}).sort(([left], [right]) => left.localeCompare(right))),
-    metadataUnknown: Object.fromEntries(Object.entries(document.metadataUnknown ?? {}).sort(([left], [right]) => left.localeCompare(right))),
-  }
-  return JSON.stringify(normalized)
-}
 
 export function shouldAutoCheckpoint(input: AutoCheckpointInput): AutoCheckpointDecision {
   if (input.readOnly) return { create: false, reason: 'read-only' }

@@ -899,3 +899,17 @@
 ```
 
 单测从 8 条增加到 9 条（新增 `not-tip`）。
+
+### D-N2-02 「只有 document 变了」也要产版（2026-11-28，N2 第 3/4 项）
+
+旧实现的「无变化」判定只看 `snapshot === parent.snapshot`：改负向、改角色、改随机池、改生成参数时 raw 没动，
+于是被当成**没变化**直接返回 `unchanged: true`，这些编辑永远不会进历史——用户会以为存了，其实什么都没存。
+
+修法：把「内容」定义成 `snapshot + document` 一起比，签名统一到 `shared/novelai-document.ts` 的
+`novelaiDocumentSignature()`（字段顺序无关、缺省与 undefined 等价），渲染层的自动检查点复用同一个函数，
+避免两套比较规则漂移。
+
+- `snapshot` 与 `document` **全同** → `unchanged: true`，不产生空版；
+- 任一不同 → 产版，并把这版实际写入的 document 用同一份 `nextDocument`（判定与写入不会出现"判的是 A、写的是 B"）。
+
+新增 2 条测试：raw 相同仅文档变化 → 产版且角色保留；raw 与文档全同 → `unchanged` 且返回父版本。

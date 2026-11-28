@@ -130,6 +130,25 @@ export type NovelaiDocumentInitial = Omit<Partial<NovelaiDocument>, 'generation'
  * 而旧实现恰好用 `pool_` + N 命名，导致「添加随机池」把整个文档变成不可保存状态
  * （2026-11-28 由 N1 原生流程证据发现）。这里只生成字母数字并递增。
  */
+/**
+ * 文档内容签名：用于「内容是否变化」的比较，字段顺序无关、缺省与 undefined 等价。
+ * 主 raw 与服务端的 snapshot 是同一份真相，但这里也纳入签名——
+ * 调用方可以只比较文档，而不必同时比较两个字段。
+ */
+export function novelaiDocumentSignature(document: NovelaiDocument | null | undefined): string {
+  if (!document) return 'null'
+  const normalized = {
+    primary: document.primary ?? '',
+    negative: document.negative ?? '',
+    characters: (document.characters ?? []).map((character) => ({ id: character.id, name: character.name, positive: character.positive ?? '', negative: character.negative ?? '' })),
+    randomPools: (document.randomPools ?? []).map((pool) => ({ id: pool.id, name: pool.name, options: [...(pool.options ?? [])] })),
+    quality: { enabled: Boolean(document.quality?.enabled), tokens: [...(document.quality?.tokens ?? [])] },
+    generation: Object.fromEntries(Object.entries(document.generation ?? {}).sort(([left], [right]) => left.localeCompare(right))),
+    metadataUnknown: Object.fromEntries(Object.entries(document.metadataUnknown ?? {}).sort(([left], [right]) => left.localeCompare(right))),
+  }
+  return JSON.stringify(normalized)
+}
+
 export function nextPoolName(existing: readonly string[]): string {
   const taken = new Set(existing)
   let index = taken.size + 1

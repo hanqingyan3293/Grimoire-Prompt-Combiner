@@ -299,6 +299,22 @@ describe('N2: version documents', () => {
     expect(getNovelaiVersion(root.id)?.document).toBeNull()
   })
 
+  it('creates a version when only the document changed (raw identical)', () => {
+    const { work, root } = createNovelaiWork({ name: 'doc only', snapshot: 'base' })
+    const next = createNovelaiVersion({ workId: work.id, parentVersionId: root.id, snapshot: 'base', expectedRevision: work.revision, source: 'user', operation: '改角色', document: documentFor('base') as never })
+    expect(next.unchanged).toBe(false)
+    expect(next.version.id).not.toBe(root.id)
+    expect(next.version.document?.characters?.[0]?.name).toBe('少女 A')
+  })
+
+  it('treats identical raw and document as unchanged (no empty version)', () => {
+    const { work, root } = createNovelaiWork({ name: 'same both', snapshot: 'base' })
+    const first = createNovelaiVersion({ workId: work.id, parentVersionId: root.id, snapshot: 'base', expectedRevision: work.revision, source: 'user', operation: '改角色', document: documentFor('base') as never })
+    const repeat = createNovelaiVersion({ workId: work.id, parentVersionId: first.version.id, snapshot: 'base', expectedRevision: first.version.workId === work.id ? getNovelaiWork(work.id)!.revision : work.revision, source: 'user', operation: '重复', document: documentFor('base') as never })
+    expect(repeat.unchanged).toBe(true)
+    expect(repeat.version.id).toBe(first.version.id)
+  })
+
   it('rejects an invalid document instead of storing half of it', () => {
     const { work, root } = createNovelaiWork({ name: 'bad doc', snapshot: 'base' })
     const broken = { ...documentFor('base'), randomPools: [{ id: 'p1', name: 'pool_1', options: ['x'] }] }
