@@ -30,6 +30,7 @@ import {
   listNovelaiDeletedVersions,
   listNovelaiWorks,
   purgeNovelaiVersion,
+  purgeNovelaiVersions,
   restoreNovelaiVersion,
   restoreNovelaiVersions,
   softDeleteNovelaiVersions,
@@ -112,8 +113,8 @@ export function registerNovelaiIPC(): void {
     const value = record(input)
     const ids = Array.isArray(input) ? input : value.versionIds
     const list = Array.isArray(ids) ? ids.filter((item): item is string => typeof item === 'string') : []
-    for (const id of list) purgeNovelaiVersion(id, editOwner(event, value))
-    return list.length
+    // 整批一个事务、一轮 revision：预检不合格就整批拒绝，不留「删了一半」。
+    return purgeNovelaiVersions(list, editOwner(event, value)).purged.length
   })
   // Per-block AI proposal. Errors are returned as a code+message envelope instead of being
   // thrown across Electron IPC, so a malformed provider payload stays readable in the panel.

@@ -3,6 +3,7 @@ import crypto from 'node:crypto'
 import { getDatabase, saveDatabase } from '../database'
 import { novelaiDocumentSignature, validateNovelaiDocument, type NovelaiDocument } from '../../shared/novelai-document'
 import { novelaiEditSessions, type NovelaiEditOwner } from './novelai-edit-session.service'
+import { logEvent } from './logger.service'
 
 // NovelAI prompt work/version repository (M6.2). Shape follows the reference tool's model, code
 // is ours. Invariants enforced here rather than in the UI:
@@ -44,6 +45,16 @@ export class NovelaiVersionError extends Error {
   constructor(readonly code: 'WORK_NOT_FOUND' | 'VERSION_NOT_FOUND' | 'CROSS_WORK_PARENT' | 'REVISION_CONFLICT' | 'INVALID_INPUT', message: string) {
     super(code + ': ' + message)
     this.name = 'NovelaiVersionError'
+  }
+}
+
+/**
+ * 回滚失败必须留痕：如果 ROLLBACK 本身失败，事务可能仍挂着，后续写入会一直报「事务中」。
+ * 空 catch 会被 G12 拦下，也确实该拦。
+ */
+function rollbackOrLog(db: ReturnType<typeof getDatabase>, context: string): void {
+  try { db.exec('ROLLBACK') } catch (error) {
+    logEvent('error', 'novelai', 'Rollback failed', { context: context + ': ' + (error instanceof Error ? error.message : String(error)), errorCode: 'NOVELAI_ROLLBACK_FAILED', retryable: true })
   }
 }
 
@@ -152,7 +163,7 @@ export function createNovelaiWork(input: { name: string; snapshot: string }): { 
     saveDatabase()
     return { work: getNovelaiWork(workId)!, root }
   } catch (error) {
-    try { db.exec('ROLLBACK') } catch {}
+    rollbackOrLog(db, 'transaction')
     throw error
   }
 }
@@ -204,7 +215,7 @@ export function createNovelaiVersion(input: NewVersionInput): { version: Novelai
     saveDatabase()
     return { version, branched, unchanged: false }
   } catch (error) {
-    try { db.exec('ROLLBACK') } catch {}
+    rollbackOrLog(db, 'transaction')
     throw error
   }
 }
@@ -297,7 +308,7 @@ export function setNovelaiBranchName(input: { workId: string; branchId: string; 
     db.exec('COMMIT')
     saveDatabase()
   } catch (error) {
-    try { db.exec('ROLLBACK') } catch {}
+    rollbackOrLog(db, 'transaction')
     throw error
   }
 }
@@ -368,7 +379,7 @@ export function softDeleteNovelaiVersion(input: { workId: string; versionId: str
     saveDatabase()
     return { deleted: targets }
   } catch (error) {
-    try { db.exec('ROLLBACK') } catch {}
+    rollbackOrLog(db, 'transaction')
     throw error
   }
 }
@@ -413,7 +424,7 @@ export function softDeleteNovelaiVersions(input: { workId: string; versionIds: s
     saveDatabase()
     return { deleted: ids }
   } catch (error) {
-    try { db.exec('ROLLBACK') } catch {}
+    rollbackOrLog(db, 'transaction')
     throw error
   }
 }
@@ -421,10 +432,84 @@ export function softDeleteNovelaiVersions(input: { workId: string; versionIds: s
 export function restoreNovelaiVersions(versionIds: string[], owner?: NovelaiEditOwner): NovelaiVersion[] {
   const ids = [...new Set(versionIds.filter(id => typeof id === 'string' && id))]
   if (!ids.length) throw new NovelaiVersionError('INVALID_INPUT', 'no versions selected')
-  for (const id of ids) {
-    if (!getNovelaiVersion(id)) throw new NovelaiVersionError('VERSION_NOT_FOUND', 'version not found: ' + id)
+
+  // 预检：全部存在、同一个 work；任何一个不合格都不动数据。
+  const versions = ids.map(id => {
+    const version = getNovelaiVersion(id)
+    if (!version) throw new NovelaiVersionError('VERSION_NOT_FOUND', 'version not found: ' + id)
+    return version
+  })
+  const workIds = new Set(versions.map(version => version.workId))
+  if (workIds.size !== 1) throw new NovelaiVersionError('INVALID_INPUT', 'batch restore must stay within one work')
+  const workId = versions[0].workId
+  novelaiEditSessions.assertWrite({ kind: 'work', id: workId }, owner)
+
+  // 还原一条被删版本时，它被一并软删的祖先也要回来（否则链断在半空）。
+  const toRestore = new Set<string>()
+  for (const version of versions) {
+    let cursor: NovelaiVersion | null = version
+    while (cursor) {
+      if (cursor.deletedAt) toRestore.add(cursor.id)
+      cursor = cursor.parentId ? getNovelaiVersion(cursor.parentId) : null
+    }
   }
-  return ids.map(id => restoreNovelaiVersion(id, owner))
+
+  const db = getDatabase()
+  const stamp = now()
+  db.exec('BEGIN IMMEDIATE')
+  try {
+    for (const id of toRestore) db.run('UPDATE novelai_version SET deleted_at=NULL WHERE id=?', [id])
+    db.run('UPDATE novelai_work SET last_version_id=?, last_used_at=?, revision=revision+1 WHERE id=?', [versions[0].id, stamp, workId])
+    db.exec('COMMIT')
+    saveDatabase()
+  } catch (error) {
+    rollbackOrLog(db, 'transaction')
+    throw error
+  }
+  return ids.map(id => getNovelaiVersion(id)!)
+}
+
+/**
+ * 批量永久删除：预检（存在 / 同 work / 已回收 / 无活动子节点）→ 单事务 → 一轮 revision。
+ * 任一条不合格整批拒绝，不做「删了一半」。
+ */
+export function purgeNovelaiVersions(versionIds: string[], owner?: NovelaiEditOwner): { purged: string[] } {
+  const ids = [...new Set(versionIds.filter(id => typeof id === 'string' && id))]
+  if (!ids.length) throw new NovelaiVersionError('INVALID_INPUT', 'no versions selected')
+  const versions = ids.map(id => {
+    const version = getNovelaiVersion(id)
+    if (!version) throw new NovelaiVersionError('VERSION_NOT_FOUND', 'version not found: ' + id)
+    return version
+  })
+  const workIds = new Set(versions.map(version => version.workId))
+  if (workIds.size !== 1) throw new NovelaiVersionError('INVALID_INPUT', 'batch purge must stay within one work')
+  const workId = versions[0].workId
+  novelaiEditSessions.assertWrite({ kind: 'work', id: workId }, owner)
+
+  const selected = new Set(ids)
+  for (const version of versions) {
+    if (!version.deletedAt) throw new NovelaiVersionError('INVALID_INPUT', 'version must be in the recycle bin before purge: ' + version.id)
+    const liveChildren = (getDatabase().exec('SELECT id FROM novelai_version WHERE parent_id=? AND deleted_at IS NULL', [version.id])[0]?.values ?? [])
+      .map(row => String(row[0]))
+      .filter(childId => !selected.has(childId))
+    if (liveChildren.length > 0) throw new NovelaiVersionError('INVALID_INPUT', 'version still has live children: ' + version.id)
+  }
+
+  const db = getDatabase()
+  db.exec('BEGIN IMMEDIATE')
+  try {
+    for (const id of ids) {
+      db.run('DELETE FROM novelai_version_image WHERE version_id=?', [id])
+      db.run('DELETE FROM novelai_version WHERE id=?', [id])
+    }
+    db.run('UPDATE novelai_work SET last_used_at=?, revision=revision+1 WHERE id=?', [now(), workId])
+    db.exec('COMMIT')
+    saveDatabase()
+  } catch (error) {
+    rollbackOrLog(db, 'transaction')
+    throw error
+  }
+  return { purged: ids }
 }
 
 export function restoreNovelaiVersion(versionId: string, owner?: NovelaiEditOwner): NovelaiVersion {
@@ -448,6 +533,9 @@ export function purgeNovelaiVersion(versionId: string, owner?: NovelaiEditOwner)
   const version = getNovelaiVersion(versionId)
   if (!version) throw new NovelaiVersionError('VERSION_NOT_FOUND', 'version not found')
   novelaiEditSessions.assertWrite({ kind: 'work', id: version.workId }, owner)
+  // 永久删除只对「已在回收站」的版本开放：活动版本必须先软删，
+  // 否则一次误点就再也回不来了（注释一直这么写，实现却漏了这条检查）。
+  if (!version.deletedAt) throw new NovelaiVersionError('INVALID_INPUT', 'version must be in the recycle bin before purge')
   if (childCount(version.id) > 0) throw new NovelaiVersionError('INVALID_INPUT', 'version still has live children')
   const db = getDatabase()
   db.exec('BEGIN IMMEDIATE')
@@ -457,7 +545,7 @@ export function purgeNovelaiVersion(versionId: string, owner?: NovelaiEditOwner)
     db.exec('COMMIT')
     saveDatabase()
   } catch (error) {
-    try { db.exec('ROLLBACK') } catch {}
+    rollbackOrLog(db, 'transaction')
     throw error
   }
 }

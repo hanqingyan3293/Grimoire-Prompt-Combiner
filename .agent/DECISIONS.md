@@ -924,3 +924,15 @@
 改为 `setNovelaiBranchName({ workId, branchId, name, expectedRevision, owner })`：revision 不符直接 `REVISION_CONFLICT`，成功则在单事务里写名字 + `revision=revision+1`。
 
 连带修正一个测试：`deletes a whole branch…` 里在改名后仍用写死的 `expectedRevision: 3` 删分支——现在改名会把 revision 推到 4，这条断言按新契约改成读当前 revision。新增两条契约测试（改名 bump revision / 过期 revision 被拒且名字不变）。
+
+### D-N2-04 批量还原/彻底删除：预检 → 单事务 → 一轮 revision（2026-11-28，N2 第 6 项）
+
+三处与合同不符的地方，全部改掉：
+
+1. **`purgeNovelaiVersion` 能永久删除活动版本**。注释写着「Refused while the version still has live children or the work is not empty」，实现里只查了 children —— 一个没有子节点的活动版本可以被直接抹掉，且没有任何回收站痕迹。现在先查 `deletedAt`，活动版本一律 `INVALID_INPUT: version must be in the recycle bin before purge`。
+2. **`restoreNovelaiVersions` 逐条调用单条还原**：N 条 = N 次 revision bump + N 次落盘，中途失败会留下「还原了一半」的中间态。改成：预检（存在 / 同一 work / 租约）→ 收集需要还原的祖先链 → **单事务**写完 → 只 bump 一次 revision。
+3. **批量 purge 在 IPC 里是 for 循环逐条调用**：同上。新增 `purgeNovelaiVersions()`，预检（存在 / 同 work / 已回收 / 无活动子节点，同批次内互为子节点不算阻塞）→ 单事务删除（含 `novelai_version_image` 关联行）→ 一轮 revision。
+
+回滚统一走 `rollbackOrLog()`：`ROLLBACK` 本身失败时记 `NOVELAI_ROLLBACK_FAILED`。空 catch 会被 G12 拦下——这次也确实被拦了（2 个新增静默失败路径），改完后 G12 从 156 降回基线以下。
+
+新增 3 条测试：已回收但仍有活动子节点的父版本不可 purge、混合批次（含活动版本）整批拒绝且 revision 不变、批量还原带回祖先并只 bump 一次。

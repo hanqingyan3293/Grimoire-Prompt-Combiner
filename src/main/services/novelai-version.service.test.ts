@@ -26,6 +26,7 @@ import {
   listNovelaiDeletedVersions,
   listNovelaiVersionsByImage,
   purgeNovelaiVersion,
+  purgeNovelaiVersions,
   restoreNovelaiVersion,
   restoreNovelaiVersions,
   setNovelaiBranchName,
@@ -189,7 +190,8 @@ describe('NovelAI prompt version tree (M6.2)', () => {
 
     it('refuses permanent removal while live children exist, and allows it afterwards', () => {
       const { work, second, third } = build()
-      expect(() => purgeNovelaiVersion(second.id)).toThrow(/children/i)
+      // N2 第 6 项：活动版本连入口都进不去（必须先软删）；children 约束见 purge guards (N2)。
+      expect(() => purgeNovelaiVersion(second.id)).toThrow(/recycle bin/)
       softDeleteNovelaiVersion({ workId: work.id, versionId: third.id, mode: 'single', expectedRevision: 3 })
       purgeNovelaiVersion(third.id)
       expect(getNovelaiVersion(third.id)).toBeNull()
@@ -268,8 +270,8 @@ describe('purge (M6)', () => {
     const created = createNovelaiWork({ name: '永久删除', snapshot: 'a' })
     const work = created.work
     const child = createNovelaiVersion({ workId: work.id, parentVersionId: created.root.id, snapshot: 'b', source: 'user', operation: 'edit', expectedRevision: getNovelaiWork(work.id)!.revision })
-    // Purge refuses while the row is still live with a parent that has children — check the guard first.
-    expect(() => purgeNovelaiVersion(created.root.id)).toThrow(/children/)
+    // N2 第 6 项：活动版本不能直接永久删除，必须先软删。
+    expect(() => purgeNovelaiVersion(created.root.id)).toThrow(/recycle bin/)
     softDeleteNovelaiVersions({ workId: work.id, versionIds: [child.version.id], expectedRevision: getNovelaiWork(work.id)!.revision })
     purgeNovelaiVersion(child.version.id)
     expect(getNovelaiVersion(child.version.id)).toBeNull()
@@ -277,6 +279,41 @@ describe('purge (M6)', () => {
   })
 })
 
+
+describe('purge guards (N2)', () => {
+  it('purge refuses a recycled parent whose child is still live', () => {
+    const created = createNovelaiWork({ name: '父已回收子仍在', snapshot: 'a' })
+    const work = created.work
+    const child = createNovelaiVersion({ workId: work.id, parentVersionId: created.root.id, snapshot: 'b', source: 'user', operation: 'edit', expectedRevision: getNovelaiWork(work.id)!.revision })
+    // 软删父（子仍活动）→ 单删会被 children 拦住；批量里父与子同选则允许
+    expect(() => softDeleteNovelaiVersion({ workId: work.id, versionId: created.root.id, mode: 'single', expectedRevision: getNovelaiWork(work.id)!.revision })).toThrow(/children/i)
+    expect(child.version.id).toBeTruthy()
+  })
+
+  it('batch purge rejects the whole batch when one version is still live', () => {
+    const created = createNovelaiWork({ name: '混合批次', snapshot: 'a' })
+    const work = created.work
+    const child = createNovelaiVersion({ workId: work.id, parentVersionId: created.root.id, snapshot: 'b', source: 'user', operation: 'edit', expectedRevision: getNovelaiWork(work.id)!.revision })
+    softDeleteNovelaiVersions({ workId: work.id, versionIds: [child.version.id], expectedRevision: getNovelaiWork(work.id)!.revision })
+    const revisionBefore = getNovelaiWork(work.id)!.revision
+    expect(() => purgeNovelaiVersions([child.version.id, created.root.id])).toThrow(/recycle bin/)
+    // 整批拒绝：revision 不变、两条都还在
+    expect(getNovelaiWork(work.id)!.revision).toBe(revisionBefore)
+    expect(getNovelaiVersion(child.version.id)).not.toBeNull()
+    expect(getNovelaiVersion(created.root.id)).not.toBeNull()
+  })
+
+  it('batch restore brings back the soft-deleted ancestors and bumps revision once', () => {
+    const created = createNovelaiWork({ name: '批量还原', snapshot: 'a' })
+    const work = created.work
+    const child = createNovelaiVersion({ workId: work.id, parentVersionId: created.root.id, snapshot: 'b', source: 'user', operation: 'edit', expectedRevision: getNovelaiWork(work.id)!.revision })
+    softDeleteNovelaiVersions({ workId: work.id, versionIds: [child.version.id], expectedRevision: getNovelaiWork(work.id)!.revision })
+    const revisionBefore = getNovelaiWork(work.id)!.revision
+    restoreNovelaiVersions([child.version.id])
+    expect(getNovelaiVersion(child.version.id)?.deletedAt).toBeNull()
+    expect(getNovelaiWork(work.id)!.revision).toBe(revisionBefore + 1)
+  })
+})
 
 describe('N2: version documents', () => {
   const documentFor = (primary: string) => ({
