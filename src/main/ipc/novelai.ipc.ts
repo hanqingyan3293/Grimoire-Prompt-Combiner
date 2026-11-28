@@ -9,6 +9,7 @@ import {
   recordNovelaiAssetUsage,
   updateNovelaiAsset,
 } from '../services/novelai-asset.service'
+import type { NovelaiDocument } from '../../shared/novelai-document'
 import { exportNovelaiMetadataToPng, readNovelaiMetadataFromFile } from '../services/novelai-metadata-file.service'
 import { BrowserWindow, dialog, ipcMain, type IpcMainInvokeEvent } from 'electron'
 import { requireId } from '../services/input-validation'
@@ -85,6 +86,7 @@ export function registerNovelaiIPC(): void {
       workId: String(value.workId ?? ''),
       parentVersionId: String(value.parentVersionId ?? ''),
       snapshot: String(value.snapshot ?? ''),
+      document: (value.document ?? null) as NovelaiDocument | null,
       source: 'user',
       operation: typeof value.operation === 'string' ? value.operation : '',
       expectedRevision: value.expectedRevision as number,

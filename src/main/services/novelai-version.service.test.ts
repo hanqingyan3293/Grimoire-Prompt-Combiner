@@ -260,3 +260,51 @@ describe('purge (M6)', () => {
     expect(listNovelaiDeletedVersions(work.id)).toHaveLength(0)
   })
 })
+
+
+describe('N2: version documents', () => {
+  const documentFor = (primary: string) => ({
+    version: 1 as const,
+    primary,
+    negative: 'lowres, bad hands',
+    characters: [{ id: 'c1', name: '少女 A', positive: 'silver hair', negative: 'extra fingers' }],
+    blockMeta: [],
+    randomPools: [{ id: 'p1', name: 'pool1', options: ['red', 'blue'] }],
+    quality: { enabled: true, tokens: ['best quality'] },
+    generation: { steps: '28', cfg: '7', seed: '123', sampler: 'k_euler', scheduler: 'karras', width: '832', height: '1216', model: 'nai-diffusion-3', checkpoint: '', loras: '' },
+    metadataUnknown: { legacy_field: 'kept' },
+    provenance: { version: 1, insertions: [] },
+  })
+
+  it('stores non-primary raw in document_json and keeps primary only in snapshot', () => {
+    const { work, root } = createNovelaiWork({ name: 'doc work', snapshot: 'masterpiece, 1girl' })
+    const next = createNovelaiVersion({ workId: work.id, parentVersionId: root.id, snapshot: 'masterpiece, 1girl, smile', expectedRevision: work.revision, source: 'user', operation: '编辑', document: documentFor('masterpiece, 1girl, smile') as never })
+    expect(next.version.document).not.toBeNull()
+    // 主 raw 以 snapshot 为准，document 里的 primary 被重建为同一份
+    expect(next.version.snapshot).toBe('masterpiece, 1girl, smile')
+    expect(next.version.document?.primary).toBe('masterpiece, 1girl, smile')
+    // 非主 raw 完整保留
+    expect(next.version.document?.negative).toBe('lowres, bad hands')
+    expect(next.version.document?.characters?.[0]?.name).toBe('少女 A')
+    expect(next.version.document?.randomPools?.[0]?.name).toBe('pool1')
+    expect(next.version.document?.metadataUnknown).toEqual({ legacy_field: 'kept' })
+  })
+
+  it('persists the document in the row with an empty primary', () => {
+    const { work, root } = createNovelaiWork({ name: 'row work', snapshot: 'base' })
+    const next = createNovelaiVersion({ workId: work.id, parentVersionId: root.id, snapshot: 'base, detail', expectedRevision: work.revision, source: 'user', operation: '编辑', document: documentFor('base, detail') as never })
+    const stored = getNovelaiVersion(next.version.id)
+    expect(stored?.document?.primary).toBe('base, detail')
+    // 老版本（根）没有 document_json → document 为 null，不做任何推断
+    expect(getNovelaiVersion(root.id)?.document).toBeNull()
+  })
+
+  it('rejects an invalid document instead of storing half of it', () => {
+    const { work, root } = createNovelaiWork({ name: 'bad doc', snapshot: 'base' })
+    const broken = { ...documentFor('base'), randomPools: [{ id: 'p1', name: 'pool_1', options: ['x'] }] }
+    expect(() => createNovelaiVersion({ workId: work.id, parentVersionId: root.id, snapshot: 'base, more', expectedRevision: work.revision, source: 'user', operation: '编辑', document: broken as never })).toThrow(NovelaiVersionError)
+    // 事务回滚：版本数没有增加
+    const line = listNovelaiBranchLine(work.id, root.branchId)
+    expect(line).toHaveLength(1)
+  })
+})

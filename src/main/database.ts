@@ -28,7 +28,7 @@ import { dataRootPath } from './services/data-root.service'
 // v38: NovelAI asset library + asset_usage (which image used which asset).
 // v39: embedded browser history (browser_history). Empty on upgrade — nothing to infer.
 // v40: imported bookmarks (browser_bookmark). Deduplicated by URL.
-export const CURRENT_SCHEMA_VERSION = 42
+export const CURRENT_SCHEMA_VERSION = 43
 let nativeDb: DatabaseSync | null = null
 let db: LegacyDatabase | null = null
 let dbPath = ''
@@ -1400,6 +1400,9 @@ function migrateNovelaiPromptVersions(legacy: LegacyDatabase): void {
 // user can restore it; permanent removal is a separate, guarded operation.
 function migrateNovelaiVersionTrash(legacy: LegacyDatabase): void {
   try { legacy.run('ALTER TABLE novelai_version ADD COLUMN deleted_at TEXT') } catch {}
+  // v43：版本可选携带 N1 文档（非主 raw）。老库补列不填默认值——NULL 表示「这条版本没有记录文档」，
+  // 与「文档为空」是两件事，读的时候不做任何推断。
+  try { legacy.run('ALTER TABLE novelai_version ADD COLUMN document_json TEXT') } catch {}
   try { legacy.run('ALTER TABLE novelai_work ADD COLUMN deleted_at TEXT') } catch {}
   legacy.exec('CREATE INDEX IF NOT EXISTS idx_novelai_version_deleted ON novelai_version(work_id, deleted_at)')
 }

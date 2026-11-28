@@ -1,6 +1,7 @@
 import crypto from 'node:crypto'
 
 import { getDatabase, saveDatabase } from '../database'
+import { validateNovelaiDocument, type NovelaiDocument } from '../../shared/novelai-document'
 import { novelaiEditSessions, type NovelaiEditOwner } from './novelai-edit-session.service'
 
 // NovelAI prompt work/version repository (M6.2). Shape follows the reference tool's model, code
@@ -31,6 +32,8 @@ export interface NovelaiVersion {
   branchId: string
   branchNumber: number
   snapshot: string
+  /** N1 文档的非主 raw 部分；旧版本（schema<43 写入的）为 null，不推断。 */
+  document: NovelaiDocument | null
   source: NovelaiVersionSource
   operation: string
   createdAt: string
@@ -51,6 +54,28 @@ function text(value: unknown, field: string, max = 200_000): string {
   if (typeof value !== 'string') throw new NovelaiVersionError('INVALID_INPUT', field + ' must be a string')
   if (value.length > max) throw new NovelaiVersionError('INVALID_INPUT', field + ' is too long')
   return value
+}
+
+/**
+ * 版本里只存非主 raw：primary 强制清空，读的时候用 snapshot 还原。
+ * 这样「主提示词有几份真相」这个问题在数据层就不存在。
+ */
+function serializeVersionDocument(document: NovelaiDocument): string {
+  const validated = validateNovelaiDocument({ ...document, primary: '' })
+  if (!validated.ok) throw new NovelaiVersionError('INVALID_INPUT', 'document is invalid: ' + validated.diagnostics.map((d) => d.path + ' ' + d.message).join('; '))
+  return JSON.stringify({ ...validated.document, primary: '' })
+}
+
+function parseVersionDocument(json: unknown, snapshot: string): NovelaiDocument | null {
+  if (typeof json !== 'string' || !json) return null
+  try {
+    const parsed = JSON.parse(json) as NovelaiDocument
+    const validated = validateNovelaiDocument({ ...parsed, primary: snapshot })
+    return validated.ok ? validated.document : null
+  } catch {
+    // 坏 JSON 不让整个版本读不出来：document 记 null，snapshot 仍然可用。
+    return null
+  }
 }
 
 function rowToWork(row: unknown[]): NovelaiWork {
@@ -87,6 +112,7 @@ function rowToVersion(row: unknown[]): NovelaiVersion {
     branchId: String(row[4]),
     branchNumber: Number(row[5]),
     snapshot: String(row[6]),
+    document: parseVersionDocument(row[11], String(row[6])),
     source: String(row[7]) === 'agent' ? 'agent' : 'user',
     operation: String(row[8]),
     createdAt: String(row[9]),
@@ -94,18 +120,18 @@ function rowToVersion(row: unknown[]): NovelaiVersion {
   }
 }
 
-const VERSION_COLUMNS = 'id,work_id,parent_id,number,branch_id,branch_number,snapshot,source,operation,created_at,deleted_at'
+const VERSION_COLUMNS = 'id,work_id,parent_id,number,branch_id,branch_number,snapshot,source,operation,created_at,deleted_at,document_json'
 
 export function getNovelaiVersion(versionId: string): NovelaiVersion | null {
   const row = getDatabase().exec('SELECT ' + VERSION_COLUMNS + ' FROM novelai_version WHERE id=?', [versionId])[0]?.values?.[0]
   return row ? rowToVersion(row) : null
 }
 
-function insertVersion(input: { workId: string; parentId: string | null; number: number; branchId: string; branchNumber: number; snapshot: string; source: NovelaiVersionSource; operation: string; versionId?: string }): NovelaiVersion {
+function insertVersion(input: { workId: string; parentId: string | null; number: number; branchId: string; branchNumber: number; snapshot: string; document?: NovelaiDocument | null; source: NovelaiVersionSource; operation: string; versionId?: string }): NovelaiVersion {
   const versionId = input.versionId || id('nai_v')
   getDatabase().run(
-    'INSERT INTO novelai_version (id,work_id,parent_id,number,branch_id,branch_number,snapshot,source,operation,created_at) VALUES (?,?,?,?,?,?,?,?,?,?)',
-    [versionId, input.workId, input.parentId, input.number, input.branchId, input.branchNumber, input.snapshot, input.source, input.operation, now()],
+    'INSERT INTO novelai_version (id,work_id,parent_id,number,branch_id,branch_number,snapshot,document_json,source,operation,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
+    [versionId, input.workId, input.parentId, input.number, input.branchId, input.branchNumber, input.snapshot, input.document ? serializeVersionDocument(input.document) : null, input.source, input.operation, now()],
   )
   return getNovelaiVersion(versionId)!
 }
@@ -143,6 +169,8 @@ export interface NewVersionInput {
   operation?: string
   expectedRevision: number
   owner?: NovelaiEditOwner
+  /** N1 文档（非主 raw 会被存进 document_json）。 */
+  document?: NovelaiDocument | null
 }
 
 export function createNovelaiVersion(input: NewVersionInput): { version: NovelaiVersion; branched: boolean; unchanged: boolean } {
@@ -166,7 +194,7 @@ export function createNovelaiVersion(input: NewVersionInput): { version: Novelai
   const branchNumber = branched ? parent.branchNumber + 1 : parent.branchNumber
   db.exec('BEGIN IMMEDIATE')
   try {
-    const version = insertVersion({ workId: work.id, parentId: parent.id, number: nextNumber, branchId, branchNumber, snapshot, source: input.source === 'agent' ? 'agent' : 'user', operation: text(input.operation ?? '', 'operation', 200), versionId })
+    const version = insertVersion({ workId: work.id, parentId: parent.id, number: nextNumber, branchId, branchNumber, snapshot, document: input.document ?? null, source: input.source === 'agent' ? 'agent' : 'user', operation: text(input.operation ?? '', 'operation', 200), versionId })
     db.run('UPDATE novelai_work SET last_version_id=?, last_used_at=?, revision=revision+1 WHERE id=?', [version.id, now(), work.id])
     db.exec('COMMIT')
     saveDatabase()

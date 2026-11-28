@@ -205,7 +205,8 @@ export function NovelAIPromptPanel() {
     if (!draft.trim()) { setError('提示词不能为空，未创建版本'); return }
     const workId = bundle.work.id
     const capturedDraftSequence = draftSequence.current
-    const parameters = { workId, parentVersionId: (branchFrom ?? current).id, snapshot: draft, expectedRevision: bundle.work.revision, operation: branchFrom ? '开分支' : '编辑' }
+    // N2：把 N1 的非主 raw（角色/负向/池/参数）随版本一起存，主 raw 仍由 snapshot 作唯一权威。
+    const parameters = { workId, parentVersionId: (branchFrom ?? current).id, snapshot: draft, document, expectedRevision: bundle.work.revision, operation: branchFrom ? '开分支' : '编辑' }
     setBusy(true); setError(null)
     try {
       const edit = await lease.proof()
