@@ -19,11 +19,15 @@ export interface ScannedFileEntry {
   alreadyImported: boolean
 }
 
+/** 导入被拒的原因统计：UI 要能告诉用户"为什么这 3 个文件没进来"。 */
+export type FolderImportRejectReason = 'missing' | 'symlink' | 'not-image' | 'empty' | 'failed'
+
 export interface FolderImportResult {
   imported: number
   skipped: number
   failed: number
   imageIds: number[]
+  rejected: Record<FolderImportRejectReason, number>
 }
 
 /** 归一化路径用于比较：绝对路径 + Windows 下小写。 */
@@ -105,13 +109,32 @@ export async function importScannedFiles(
   const filePaths = Array.isArray(input.filePaths) ? input.filePaths.map(value => String(value || '')).filter(Boolean) : []
   const mode = input.mode === 'external' ? 'external' : 'managed'
   const known = collectKnownPaths(db)
-  const result: FolderImportResult = { imported: 0, skipped: 0, failed: 0, imageIds: [] }
+  const result: FolderImportResult = { imported: 0, skipped: 0, failed: 0, imageIds: [], rejected: { missing: 0, symlink: 0, 'not-image': 0, empty: 0, failed: 0 } }
+
+  const reject = (reason: FolderImportRejectReason) => {
+    result.failed += 1
+    result.rejected[reason] += 1
+  }
 
   for (const filePath of filePaths) {
     const normalized = normalizeForCompare(filePath)
     if (known.has(normalized)) { result.skipped += 1; continue }
+    // 先用 lstat 看"它本身是什么"：symbolic link 一律拒绝——跟随它等于把目录外的文件
+    // 悄悄导进库，用户完全看不出源头。想看内容请先复制到本地再导入。
+    let linkStats: fs.Stats
     try {
-      if (!fs.existsSync(filePath)) { result.failed += 1; continue }
+      linkStats = await fs.promises.lstat(filePath)
+    } catch {
+      reject('missing')
+      continue
+    }
+    if (linkStats.isSymbolicLink()) { reject('symlink'); continue }
+    if (!linkStats.isFile()) { reject('not-image'); continue }
+    if (linkStats.size <= 0) { reject('empty'); continue }
+    // 扩展名必须在允许集合里：不然任意文件都会被当成 PNG 登记。
+    if (!IMAGE_EXTENSIONS.has(path.extname(filePath).toLowerCase())) { reject('not-image'); continue }
+    try {
+      if (!fs.existsSync(filePath)) { reject('missing'); continue }
       let imageId: number
       if (mode === 'managed') {
         const registered = await registerManagedImage(filePath)
@@ -127,14 +150,14 @@ export async function importScannedFiles(
         imageId = Number(insert.lastInsertRowid)
         saveDatabase()
       }
-      if (!Number.isInteger(imageId) || imageId <= 0) { result.failed += 1; continue }
+      if (!Number.isInteger(imageId) || imageId <= 0) { reject('failed'); continue }
       const media = ensureMediaAsset(imageId, 'imported-reference', path.basename(filePath))
       void parseMediaMetadata(media.id).catch(() => { /* 元数据解析失败不阻塞导入 */ })
       known.add(normalized)
       result.imported += 1
       result.imageIds.push(imageId)
     } catch {
-      result.failed += 1
+      reject('failed')
     }
   }
   return result

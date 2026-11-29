@@ -985,3 +985,17 @@ create / rename / delete / purge / batch 都已有 `expectedRevision`，只有 *
 - **永久删除的顺序不能反**：先调 P1 的 `images.delete`（受保护路径 + 引用检查），成功之后才 `trashForget` 清账本行。反过来的话会留下一条指向已删文件的账本。测试覆盖了这个顺序，也覆盖了被拒绝时账本行不动。
 - **「软删版本仍保护图片」已经成立，但我把它钉成了测试**：`countNovelaiVersionReferences` 统计的是 `novelai_version_image` 全表，软删只改 `deleted_at` 不清链接，所以回收站里的版本仍然让图片不可删。这条最容易被后来者「优化」掉，因此加了一条测试：软删 → 仍抛 ASSET_IN_USE → 解除引用 → 才允许删除。
 - 新增 5 条弹窗测试 + 1 条保护测试（含拒绝文案「仍被版本引用（含回收站里的版本）」）。
+
+### D-N3-05 导入边界：symlink / 坏文件 / 空文件 / 重复（2026-11-28，N3 第 5 项）
+
+`importScannedFiles` 原来只查「路径是否已存在」，其它一概不看。三个真实缺口：
+
+1. **symlink 会被跟走**：`fs.stat` 默认跟随链接，drop 一个指向目录外的软链，导进来的其实是那个目标文件，用户完全看不出源头。改为先 `lstat`：`isSymbolicLink()` 一律拒绝（`rejected.symlink`）。想看内容请先复制到本地再导入。
+2. **任意扩展名都能进库**：`.txt` 会被当成 PNG 登记（MIME 兜底成 image/png）。现在扩展名必须在 `IMAGE_EXTENSIONS` 内，否则 `rejected['not-image']`。
+3. **0 字节与目录也能进库**：分别按 `empty` / `not-image` 拒绝。
+
+结果结构增加 `rejected: Record<reason, number>`（`missing | symlink | not-image | empty | failed`），UI 才能回答「这 3 个文件为什么没进来」。
+
+**重复**已有两层：同路径 `known` 跳过；managed 模式 `registerManagedImage` 按 `asset_hash` 去重（内容相同复用记录，不复制第二份）。external 模式没有哈希，只按路径判重——这是登记外部文件的固有取舍，已在测试里写明。
+
+新增 5 条测试（symlink / 非图片扩展名 / 空文件 / 目录 / 缺失路径），无符号链接权限的环境会自动跳过 symlink 用例而不是假通过。

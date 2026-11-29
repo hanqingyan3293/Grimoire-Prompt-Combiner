@@ -102,3 +102,45 @@ describe('importScannedFiles', () => {
     expect(registerManagedMock).toHaveBeenCalledTimes(1)
   })
 })
+
+describe('import guards (N3 item 5)', () => {
+  it('rejects symlinks instead of following them out of the folder', async () => {
+    const target = path.join(root, 'real.png')
+    fs.writeFileSync(target, Buffer.from([0x89, 0x50, 0x4e, 0x47]))
+    const link = path.join(root, 'link.png')
+    try { fs.symlinkSync(target, link) } catch { return /* 无权限创建符号链接的环境跳过 */ }
+    const result = await importScannedFiles(getDatabase(), { filePaths: [link], mode: 'external' })
+    expect(result.imported).toBe(0)
+    expect(result.rejected.symlink).toBe(1)
+  })
+
+  it('rejects files whose extension is not an image', async () => {
+    const file = path.join(root, 'notes.txt')
+    fs.writeFileSync(file, 'hello')
+    const result = await importScannedFiles(getDatabase(), { filePaths: [file], mode: 'external' })
+    expect(result.imported).toBe(0)
+    expect(result.rejected['not-image']).toBe(1)
+  })
+
+  it('rejects empty image files', async () => {
+    const file = path.join(root, 'empty.png')
+    fs.writeFileSync(file, Buffer.alloc(0))
+    const result = await importScannedFiles(getDatabase(), { filePaths: [file], mode: 'external' })
+    expect(result.imported).toBe(0)
+    expect(result.rejected.empty).toBe(1)
+  })
+
+  it('rejects a directory passed as a file', async () => {
+    const dir = path.join(root, 'sub')
+    fs.mkdirSync(dir, { recursive: true })
+    const result = await importScannedFiles(getDatabase(), { filePaths: [dir], mode: 'external' })
+    expect(result.imported).toBe(0)
+    expect(result.rejected['not-image']).toBe(1)
+  })
+
+  it('counts a missing path as missing rather than silently failing', async () => {
+    const result = await importScannedFiles(getDatabase(), { filePaths: [path.join(root, 'ghost.png')], mode: 'external' })
+    expect(result.rejected.missing).toBe(1)
+    expect(result.failed).toBe(1)
+  })
+})
